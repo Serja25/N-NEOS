@@ -54,7 +54,7 @@ jobs:
         working-directory: .
 
       - name: Install iOS pods
-        run: pod install
+        run: pod install --repo-update
         working-directory: ios
 
       - name: Build iOS application
