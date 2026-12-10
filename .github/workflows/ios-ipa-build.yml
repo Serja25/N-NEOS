@@ -32,9 +32,20 @@ jobs:
         with:
           channel: stable
 
+      - name: Precache Flutter iOS artifacts
+        run: flutter precache --ios
       - name: Resolve Flutter dependencies
         run: flutter pub get
         working-directory: .
+
+      - name: Verify Flutter pod helper
+        run: |
+          test -f ios/Flutter/Generated.xcconfig
+          FLUTTER_SDK_PATH="$(sed -n 's/^FLUTTER_ROOT=//p' ios/Flutter/Generated.xcconfig | head -n 1)"
+          test -n "$FLUTTER_SDK_PATH"
+          test -f "$FLUTTER_SDK_PATH/packages/flutter_tools/bin/podhelper.rb"
+        working-directory: .
+        shell: bash
 
       - name: Regenerate generated Dart code
         run: |
