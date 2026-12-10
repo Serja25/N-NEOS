@@ -33,21 +33,6 @@ target 'Runner' do
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
 
-  # Network Extension for VPN
-  pod 'WireGuardKit', '~> 3.0'
-  # pod 'WireGuardKitGo', '~> 3.0' # If using Go backend
-
-  # Firebase for Push Notifications
-  pod 'Firebase/Core'
-  pod 'Firebase/Messaging'
-  pod 'Firebase/Analytics'
-
-  # ActivityKit for Dynamic Island / Live Activities (iOS 16.1+)
-  # Built into iOS 16.1+, no pod needed
-
-  # Keychain access for secure storage
-  pod 'KeychainAccess', '~> 4.2'
-
   target 'RunnerTests' do
     inherit! :search_paths
   end
