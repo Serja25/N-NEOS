@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="21507" targetRuntime="iOSCocoaTouch" propertyAccessControl="none" useAutolayout="yes" launchScreen="yes" colorMatched="yes">
+    <device id="retina6_12" orientation="portrait" appearance="light"/>
+    <dependencies>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="21505"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+        <capability name="System colors" minToolsVersion="11.0"/>
+    </dependencies>
+    <scenes>
+        <scene sceneID="EHf-IW-A2E">
+            <objects>
+                <viewController id="01J-lp-oFM" sceneMemberID="viewController">
+                    <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
+                        <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="yes" heightSizable="yes"/>
+                        <subviews>
+                            <imageView userInteractionEnabled="no" contentMode="scaleAspectFill" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="LaunchImage" translatesAutoresizingMaskIntoConstraints="no" id="BgH-lJ-wZG">
+                                <rect key="frame" x="0" y="0" width="393" height="852"/>
+                            </imageView>
+                            <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="no" id="centerView">
+                                <rect key="frame" x="146.5" y="376" width="100" height="100"/>
+                                <subviews>
+                                    <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="no" id="reactorCore">
+                                        <rect key="frame" x="0" y="0" width="100" height="100"/>
+                                        <color key="backgroundColor" red="0" green="1" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                                    </view>
+                                </subviews>
+                                <constraints>
+                                    <constraint firstItem="reactorCore" firstAttribute="centerX" secondItem="centerView" secondAttribute="centerX" id="1"/>
+                                    <constraint firstItem="reactorCore" firstAttribute="centerY" secondItem="centerView" secondAttribute="centerY" id="2"/>
+                                    <constraint firstItem="reactorCore" firstAttribute="width" constant="100" id="3"/>
+                                    <constraint firstItem="reactorCore" firstAttribute="height" constant="100" id="4"/>
+                                </constraints>
+                            </view>
+                        </subviews>
+                        <color key="backgroundColor" red="0.039" green="0.039" blue="0.071" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <constraints>
+                            <constraint firstItem="BgH-lJ-wZG" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="5"/>
+                            <constraint firstItem="BgH-lJ-wZG" firstAttribute="trailing" secondItem="Ze5-6b-2t3" secondAttribute="trailing" id="6"/>
+                            <constraint firstItem="BgH-lJ-wZG" firstAttribute="top" secondItem="Ze5-6b-2t3" secondAttribute="top" id="7"/>
+                            <constraint firstItem="BgH-lJ-wZG" firstAttribute="bottom" secondItem="Ze5-6b-2t3" secondAttribute="bottom" id="8"/>
+                            <constraint firstItem="centerView" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="9"/>
+                            <constraint firstItem="centerView" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="10"/>
+                            <constraint firstItem="centerView" firstAttribute="width" constant="100" id="11"/>
+                            <constraint firstItem="centerView" firstAttribute="height" constant="100" id="12"/>
+                        </constraints>
+                    </view>
+                </viewController>
+                <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
+            </objects>
+            <point key="canvasLocation" x="53" y="375"/>
+        </scene>
+    </scenes>
+    <resources>
+        <image name="LaunchImage" width="393" height="852"/>
+    </resources>
+</document>

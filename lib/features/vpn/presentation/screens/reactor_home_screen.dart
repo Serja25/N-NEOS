@@ -1,0 +1,985 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:neos/core/theme/app_theme.dart';
+
+import '../../data/vpn_service.dart';
+import '../bloc/vpn_bloc.dart';
+import 'reactor_painters.dart';
+import 'server_map_screen.dart';
+
+/// Главный экран НЕОСЬ с энергетическим порталом и голографической картой
+class ReactorHomeScreen extends StatefulWidget {
+  const ReactorHomeScreen({super.key});
+
+  @override
+  State<ReactorHomeScreen> createState() => _ReactorHomeScreenState();
+}
+
+class _ReactorHomeScreenState extends State<ReactorHomeScreen>
+    with TickerProviderStateMixin {
+  late final AnimationController _reactorController;
+  late final AnimationController _pulseController;
+  late final AnimationController _particleController;
+  late final AnimationController _scanlineController;
+  late final AnimationController _connectionWaveController;
+
+  bool _showConnectionConfirmed = false;
+  Timer? _confirmationTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _reactorController = AnimationController(
+      duration: const Duration(seconds: 8),
+      vsync: this,
+    )..repeat();
+
+    _pulseController = AnimationController(
+      duration: const Duration(milliseconds: 3000),
+      vsync: this,
+    )..repeat(reverse: true);
+
+    _particleController = AnimationController(
+      duration: const Duration(seconds: 20),
+      vsync: this,
+    )..repeat();
+
+    _scanlineController = AnimationController(
+      duration: const Duration(seconds: 4),
+      vsync: this,
+    )..repeat();
+
+    _connectionWaveController = AnimationController(
+      duration: const Duration(milliseconds: 1500),
+      vsync: this,
+    );
+  }
+
+  @override
+  void dispose() {
+    _reactorController.dispose();
+    _pulseController.dispose();
+    _particleController.dispose();
+    _scanlineController.dispose();
+    _connectionWaveController.dispose();
+    _confirmationTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onConnectPressed(BuildContext context, VPNState state) {
+    if (state.isConnected) {
+      context.read<VPNBloc>().add(VPNDisconnect());
+    } else if (!state.isConnecting) {
+      _triggerConnectionAnimation();
+      context.read<VPNBloc>().add(VPNConnect());
+    }
+  }
+
+  void _triggerConnectionAnimation() {
+    _connectionWaveController.forward(from: 0);
+    _showConnectionConfirmed = false;
+  }
+
+  void _showConnectionSuccess() {
+    setState(() => _showConnectionConfirmed = true);
+    _confirmationTimer?.cancel();
+    _confirmationTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _showConnectionConfirmed = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final neos = NeosTheme();
+
+    return BlocListener<VPNBloc, VPNState>(
+      listener: (context, state) {
+        if (state.isConnected && !_showConnectionConfirmed) {
+          _showConnectionSuccess();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: neos.voidBlack,
+        body: Stack(
+          children: [
+            // Фон: сканирующие линии + частицы + цифровой шум
+            _buildBackground(neos),
+
+            // Голографическая карта мира
+            _buildHolographicMap(neos),
+
+            // Центральный энергетический портал
+            Center(child: _buildEnergyPortal(neos)),
+
+            // Верхняя панель: статус + сервер
+            _buildTopPanel(neos),
+
+            // Нижняя панель: кнопка подключения + статистика
+            _buildBottomPanel(neos),
+
+            // Анимация волны подключения
+            _buildConnectionWave(neos),
+
+            // Оверлей "ЗАЩИЩЁННОЕ СОЕДИНЕНИЕ УСТАНОВЛЕНО"
+            if (_showConnectionConfirmed) _buildConnectionConfirmedOverlay(neos),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // MARK: - Background
+
+  Widget _buildBackground(NeosTheme neos) {
+    return Stack(
+      children: [
+        // Цифровой шум / сканлайны
+        AnimatedBuilder(
+          animation: _scanlineController,
+          builder: (_, __) => CustomPaint(
+            size: Size.infinite,
+            painter: ScanlinePainter(_scanlineController.value),
+          ),
+        ),
+
+        // Частицы данных
+        AnimatedBuilder(
+          animation: _particleController,
+          builder: (_, __) => CustomPaint(
+            size: Size.infinite,
+            painter: ParticlePainter(_particleController.value),
+          ),
+        ),
+
+        // Градиентное свечение за порталом
+        Center(
+          child: AnimatedBuilder(
+            animation: _pulseController,
+            builder: (_, __) => Container(
+              width: 320,
+              height: 320,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    _isOnline
+                        ? neos.iceBlue.withValues(alpha: 0.12 * _pulseController.value)
+                        : neos.electricPurple.withValues(alpha: 0.12 * _pulseController.value),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // MARK: - Holographic Map
+
+  Widget _buildHolographicMap(NeosTheme neos) {
+    return Positioned.fill(
+      child: GestureDetector(
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const ServerMapScreen()),
+        ),
+        child: ClipRect(
+          child: CustomPaint(
+            painter: HolographicMapPainter(
+              reactorAnimation: _reactorController,
+              pulseAnimation: _pulseController,
+              isOnline: _isOnline,
+              servers: _currentServers,
+              currentServer: _currentServer,
+            ),
+            size: Size.infinite,
+          ),
+        ),
+      ),
+    );
+  }
+
+  // MARK: - Energy Portal (Main Visual)
+
+  Widget _buildEnergyPortal(NeosTheme neos) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([_reactorController, _pulseController]),
+      builder: (_, __) {
+        final isOnline = _isOnline;
+        final isConnecting = _isConnecting;
+
+        return Stack(
+          alignment: Alignment.center,
+          children: [
+            // Внешние орбитальные кольца (3 слоя)
+            ...List.generate(3, (i) => _buildOrbitRing(i, isOnline, isConnecting, neos)),
+
+            // Магнитное поле / пульсация
+            _buildMagneticField(isOnline, neos),
+
+            // Центральное ядро
+            _buildCore(isOnline, isConnecting, neos),
+
+            // Внутренний вращающийся ринг
+            _buildInnerRing(isOnline, neos),
+
+            // Частицы вокруг ядра
+            ...List.generate(12, (i) => _buildCoreParticle(i, isOnline, neos)),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildOrbitRing(int index, bool isOnline, bool isConnecting, NeosTheme neos) {
+    final size = 170.0 + index * 50.0;
+    final speed = 1.0 + index * 0.25;
+    final baseColor = isOnline ? neos.iceBlue : neos.electricPurple;
+
+    return AnimatedBuilder(
+      animation: _reactorController,
+      builder: (_, __) => Transform.rotate(
+        angle: _reactorController.value * 2 * math.pi * speed * (index.isEven ? 1 : -1),
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: baseColor.withValues(alpha: 0.12 + 0.08 * math.sin(_reactorController.value * 4 * math.pi + index)),
+              width: 1.5,
+            ),
+          ),
+          child: CustomPaint(
+            painter: OrbitSegmentPainter(
+              color: baseColor,
+              progress: _reactorController.value * speed,
+              segmentCount: 8 + index * 3,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMagneticField(bool isOnline, NeosTheme neos) {
+    final baseColor = isOnline ? neos.iceBlue : neos.electricPurple;
+
+    return AnimatedBuilder(
+      animation: _pulseController,
+      builder: (_, __) => Container(
+        width: 150,
+        height: 150,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: baseColor.withValues(alpha: 0.25 * _pulseController.value),
+            width: 2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: baseColor.withValues(alpha: 0.35 * _pulseController.value),
+              blurRadius: 40,
+              spreadRadius: 15,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCore(bool isOnline, bool isConnecting, NeosTheme neos) {
+    final coreColor = isOnline ? neos.iceBlue : neos.electricPurple;
+    final glowColor = isOnline ? neos.iceBlue : neos.electricPurple;
+    final secondaryColor = isOnline ? neos.electricPurple : neos.iceBlue;
+
+    return AnimatedBuilder(
+      animation: _pulseController,
+      builder: (_, __) => Container(
+        width: 88,
+        height: 88,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [
+              coreColor,
+              coreColor.withValues(alpha: 0.8),
+              secondaryColor.withValues(alpha: 0.4),
+              Colors.transparent,
+            ],
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: glowColor.withValues(alpha: 0.5 * (isConnecting ? 1.0 : _pulseController.value)),
+              blurRadius: 50,
+              spreadRadius: 20,
+            ),
+            BoxShadow(
+              color: glowColor.withValues(alpha: 0.25),
+              blurRadius: 100,
+              spreadRadius: 40,
+            ),
+          ],
+        ),
+        child: Center(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 600),
+            transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: child),
+            child: Icon(
+              isOnline ? Icons.shield_rounded : Icons.power_settings_new_rounded,
+              key: ValueKey(isOnline),
+              color: Colors.white,
+              size: 36,
+            ),
+          ),
+        ),
+      ).animate(
+        effects: [
+          if (isConnecting)
+            ShakeEffect(duration: 500.ms, offset: const Offset(8, 0)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInnerRing(bool isOnline, NeosTheme neos) {
+    final baseColor = isOnline ? neos.iceBlue : neos.electricPurple;
+
+    return AnimatedBuilder(
+      animation: _reactorController,
+      builder: (_, __) => Transform.rotate(
+        angle: -_reactorController.value * 3 * math.pi,
+        child: Container(
+          width: 68,
+          height: 68,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: baseColor.withValues(alpha: 0.4),
+              width: 2,
+            ),
+          ),
+          child: CustomPaint(
+            painter: InnerRingPainter(
+              color: baseColor,
+              progress: _reactorController.value,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCoreParticle(int index, bool isOnline, NeosTheme neos) {
+    final baseColor = isOnline ? neos.iceBlue : neos.electricPurple;
+    final angle = (index / 12) * 2 * math.pi;
+    final radius = 58.0 + 18 * math.sin(_reactorController.value * 2 * math.pi + index * 0.5);
+    final dx = radius * math.cos(angle + _reactorController.value * 1.5 * math.pi);
+    final dy = radius * math.sin(angle + _reactorController.value * 1.5 * math.pi);
+
+    return AnimatedBuilder(
+      animation: _pulseController,
+      builder: (_, __) => Transform.translate(
+        offset: Offset(dx, dy),
+        child: Container(
+          width: 5,
+          height: 5,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: baseColor.withValues(alpha: 0.9 * _pulseController.value),
+            boxShadow: [
+              BoxShadow(
+                color: baseColor.withValues(alpha: 0.7 * _pulseController.value),
+                blurRadius: 10,
+                spreadRadius: 3,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // MARK: - Top Panel
+
+  Widget _buildTopPanel(NeosTheme neos) {
+    return Positioned(
+      top: MediaQuery.of(context).padding.top + 16,
+      left: 20,
+      right: 20,
+      child: BlocBuilder<VPNBloc, VPNState>(
+        builder: (context, state) => Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            // Статус защиты
+            _buildStatusIndicator(state, neos),
+
+            // Текущий сервер
+            _buildServerSelector(state, neos),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusIndicator(VPNState state, NeosTheme neos) {
+    final isOnline = state.isConnected;
+    final isConnecting = state.isConnecting;
+
+    Color statusColor;
+    String statusText;
+    String statusSubtext;
+
+    if (isOnline) {
+      statusColor = neos.iceBlue;
+      statusText = 'ЗАЩИЩЁНО';
+      statusSubtext = 'СЕКУРНЫЙ КАНАЛ АКТИВЕН';
+    } else if (isConnecting) {
+      statusColor = neos.electricPurple;
+      statusText = 'ПОДКЛЮЧЕНИЕ...';
+      statusSubtext = 'УСТАНОВКА ЗАЩИЩЁННОГО ТУННЕЛЯ';
+    } else {
+      statusColor = neos.signalRed;
+      statusText = 'НЕ ЗАЩИЩЁНО';
+      statusSubtext = 'IP АДРЕС ВИДЕН В СЕТИ';
+    }
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 500),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: statusColor.withValues(alpha: 0.5),
+          width: 1.5,
+        ),
+        gradient: LinearGradient(
+          colors: [
+            statusColor.withValues(alpha: 0.1),
+            Colors.transparent,
+          ],
+        ),
+        boxShadow: [
+          if (isOnline)
+            BoxShadow(
+              color: neos.iceBlue.withValues(alpha: 0.25),
+              blurRadius: 25,
+              spreadRadius: 3,
+            ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Пульсирующая точка статуса
+          AnimatedBuilder(
+            animation: _pulseController,
+            builder: (_, __) => Container(
+              width: 10,
+              height: 10,
+              margin: const EdgeInsets.only(right: 10),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: statusColor,
+                boxShadow: [
+                  BoxShadow(
+                    color: statusColor.withValues(alpha: 0.8 * _pulseController.value),
+                    blurRadius: 14,
+                    spreadRadius: 5,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                statusText,
+                style: TextStyle(
+                  color: statusColor,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.8,
+                  fontFamily: 'JetBrainsMono',
+                ),
+              ),
+              Text(
+                statusSubtext,
+                style: TextStyle(
+                  color: neos.coldSilverMuted,
+                  fontSize: 8,
+                  letterSpacing: 0.8,
+                  fontFamily: 'JetBrainsMono',
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildServerSelector(VPNState state, NeosTheme neos) {
+    final server = state.currentServer ?? state.selectedServer;
+
+    return GestureDetector(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const ServerMapScreen()),
+      ),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 300),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.08),
+            width: 1,
+          ),
+          gradient: LinearGradient(
+            colors: [
+              neos.graphite900.withValues(alpha: 0.95),
+              neos.voidBlack.withValues(alpha: 0.95),
+            ],
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (server != null) ...[
+              Text(
+                server.flagEmoji,
+                style: const TextStyle(fontSize: 18),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                server.name,
+                style: TextStyle(
+                  color: neos.coldSilver,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: 'SpaceGrotesk',
+                ),
+              ),
+            ] else ...[
+              Icon(
+                Icons.location_on_outlined,
+                color: neos.iceBlue,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'ВЫБРАТЬ СЕРВЕР',
+                style: TextStyle(
+                  color: neos.iceBlue,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: 'SpaceGrotesk',
+                ),
+              ),
+            ],
+            const SizedBox(width: 8),
+            Icon(
+              Icons.chevron_right_rounded,
+              color: neos.coldSilverMuted,
+              size: 18,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // MARK: - Bottom Panel
+
+  Widget _buildBottomPanel(NeosTheme neos) {
+    return Positioned(
+      bottom: MediaQuery.of(context).padding.bottom + 24,
+      left: 24,
+      right: 24,
+      child: BlocBuilder<VPNBloc, VPNState>(
+        builder: (context, state) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Главная кнопка подключения
+            _buildMainButton(state, neos),
+
+            const SizedBox(height: 24),
+
+            // Статистика трафика
+            if (state.isConnected) _buildTrafficStats(state, neos),
+
+            // Ошибка
+            if (state.hasError) _buildErrorBanner(state, neos),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMainButton(VPNState state, NeosTheme neos) {
+    final isOnline = state.isConnected;
+    final isConnecting = state.isConnecting;
+
+    Color buttonColor;
+    String mainText;
+    String subText;
+    List<BoxShadow> shadows;
+
+    if (isOnline) {
+      buttonColor = neos.iceBlue;
+      mainText = 'ОТКЛЮЧИТЬ';
+      subText = 'VPN ТУННЕЛЬ АКТИВЕН';
+      shadows = [
+        BoxShadow(
+          color: neos.iceBlue.withValues(alpha: 0.35),
+          blurRadius: 35,
+          spreadRadius: 3,
+        ),
+        BoxShadow(
+          color: neos.iceBlue.withValues(alpha: 0.18),
+          blurRadius: 70,
+          spreadRadius: 15,
+        ),
+      ];
+    } else if (isConnecting) {
+      buttonColor = neos.electricPurple;
+      mainText = 'ПОДКЛЮЧЕНИЕ...';
+      subText = 'ОЖИДАНИЕ HANDSHAKE...';
+      shadows = [
+        BoxShadow(
+          color: neos.electricPurple.withValues(alpha: 0.35),
+          blurRadius: 35,
+          spreadRadius: 3,
+        ),
+      ];
+    } else {
+      buttonColor = neos.electricPurple;
+      mainText = 'АКТИВИРОВАТЬ ЗАЩИТУ';
+      subText = 'НАЖМИТЕ ДЛЯ ПОДКЛЮЧЕНИЯ';
+      shadows = [
+        BoxShadow(
+          color: neos.electricPurple.withValues(alpha: 0.3),
+          blurRadius: 30,
+          spreadRadius: 2,
+        ),
+      ];
+    }
+
+    return GestureDetector(
+      onTap: () => _onConnectPressed(context, state),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeOutCubic,
+        width: double.infinity,
+        height: 92,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              buttonColor.withValues(alpha: 0.15),
+              buttonColor.withValues(alpha: 0.08),
+            ],
+          ),
+          border: Border.all(
+            color: buttonColor.withValues(alpha: 0.6),
+            width: 2,
+          ),
+          boxShadow: shadows,
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            // Фоновый паттерн
+            CustomPaint(
+              painter: ButtonPatternPainter(
+                color: buttonColor,
+              ),
+              size: Size.infinite,
+            ),
+
+            // Текст кнопки
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  mainText,
+                  style: TextStyle(
+                    color: buttonColor,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 2.5,
+                    fontFamily: 'JetBrainsMono',
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  subText,
+                  style: TextStyle(
+                    color: neos.coldSilverMuted,
+                    fontSize: 9,
+                    letterSpacing: 1.8,
+                    fontFamily: 'JetBrainsMono',
+                  ),
+                ),
+              ],
+            ),
+
+            // Сканирующая линия при подключении
+            if (isConnecting)
+              AnimatedBuilder(
+                animation: _pulseController,
+                builder: (_, __) => Positioned(
+                  top: 46 * _pulseController.value,
+                  child: Container(
+                    width: double.infinity,
+                    height: 2,
+                    color: neos.electricPurple.withValues(alpha: 0.8),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTrafficStats(VPNState state, NeosTheme neos) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06), width: 1),
+        gradient: LinearGradient(
+          colors: [
+            neos.graphite900.withValues(alpha: 0.98),
+            neos.voidBlack.withValues(alpha: 0.98),
+          ],
+        ),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _StatItem(
+            icon: Icons.arrow_upward_rounded,
+            label: 'ОТПРАВЛЕНО',
+            value: state.statistics.formattedSent,
+            color: neos.iceBlue,
+            theme: neos,
+          ),
+          _buildVerticalDivider(neos),
+          _StatItem(
+            icon: Icons.sync_rounded,
+            label: 'СЕРВЕР',
+            value: state.currentServer?.name ?? '—',
+            color: neos.electricPurple,
+            theme: neos,
+          ),
+          _buildVerticalDivider(neos),
+          _StatItem(
+            icon: Icons.arrow_downward_rounded,
+            label: 'ПОЛУЧЕНО',
+            value: state.statistics.formattedReceived,
+            color: neos.iceBlue,
+            theme: neos,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVerticalDivider(NeosTheme neos) => Container(
+        width: 1,
+        height: 40,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              Colors.transparent,
+              neos.coldSilverMuted.withValues(alpha: 0.15),
+              Colors.transparent,
+            ],
+          ),
+        ),
+      );
+
+  Widget _buildErrorBanner(VPNState state, NeosTheme neos) {
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: neos.signalRed.withValues(alpha: 0.3), width: 1),
+        gradient: LinearGradient(
+          colors: [
+            neos.signalRed.withValues(alpha: 0.1),
+            neos.signalRed.withValues(alpha: 0.04),
+          ],
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline_rounded, color: neos.signalRed, size: 20),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              state.error ?? 'НЕИЗВЕСТНАЯ ОШИБКА',
+              style: TextStyle(color: neos.signalRed, fontSize: 13, fontFamily: 'SpaceGrotesk'),
+            ),
+          ),
+          TextButton(
+            onPressed: () => context.read<VPNBloc>().add(VPNConnect()),
+            child: Text(
+              'ПОВТОРИТЬ',
+              style: TextStyle(color: neos.signalRed, fontSize: 11, fontWeight: FontWeight.w600, fontFamily: 'SpaceGrotesk'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // MARK: - Connection Wave Animation
+
+  Widget _buildConnectionWave(NeosTheme neos) {
+    return AnimatedBuilder(
+      animation: _connectionWaveController,
+      builder: (_, __) {
+        if (_connectionWaveController.value == 0) return const SizedBox.shrink();
+
+        return Center(
+          child: Opacity(
+            opacity: 1.0 - _connectionWaveController.value,
+            child: Transform.scale(
+              scale: 0.5 + _connectionWaveController.value * 2.5,
+              child: Container(
+                width: 120,
+                height: 120,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: neos.iceBlue.withValues(alpha: 0.8 * (1.0 - _connectionWaveController.value)),
+                    width: 3,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // MARK: - Connection Confirmed Overlay
+
+  Widget _buildConnectionConfirmedOverlay(NeosTheme neos) {
+    return Positioned.fill(
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 500),
+        opacity: 1.0,
+        child: Container(
+          color: neos.voidBlack.withValues(alpha: 0.75),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.shield_rounded,
+                  color: neos.iceBlue,
+                  size: 88,
+                ).animate()
+                  .scale(duration: 400.ms, curve: Curves.elasticOut)
+                  .shake(),
+                const SizedBox(height: 24),
+                Text(
+                  'ЗАЩИЩЁННОЕ СОЕДИНЕНИЕ\nУСТАНОВЛЕНО',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: neos.iceBlue,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.5,
+                    height: 1.3,
+                    fontFamily: 'JetBrainsMono',
+                  ),
+                ).animate().fadeIn(duration: 400.ms).slideY(begin: 0.3),
+                const SizedBox(height: 12),
+                Text(
+                  'IP: ${_currentServer?.endpoint.split(':').first ?? "СКРЫТ"}',
+                  style: TextStyle(
+                    color: neos.coldSilverMuted,
+                    fontSize: 12,
+                    letterSpacing: 1.2,
+                    fontFamily: 'JetBrainsMono',
+                  ),
+                ).animate().fadeIn(duration: 400.ms, delay: 200.ms),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // MARK: - Helpers
+
+  bool get _isOnline => context.read<VPNBloc>().state.isConnected;
+  bool get _isConnecting => context.read<VPNBloc>().state.isConnecting;
+  VPNServer? get _currentServer => context.read<VPNBloc>().state.currentServer;
+  List<VPNServer> get _currentServers => context.read<VPNBloc>().state.servers;
+}
+
+class _StatItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+  final NeosTheme theme;
+
+  const _StatItem({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+    required this.theme,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Icon(icon, color: color, size: 20),
+        const SizedBox(height: 4),
+        Text(
+          label,
+          style: TextStyle(
+            color: theme.coldSilverMuted,
+            fontSize: 8,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.8,
+            fontFamily: 'JetBrainsMono',
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: TextStyle(
+            color: color,
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            fontFamily: 'JetBrainsMono',
+          ),
+        ),
+      ],
+    );
+  }
+}

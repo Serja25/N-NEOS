@@ -1,0 +1,121 @@
+name: neos
+description: НЕОСЬ — Доступ к иному уровню. Секретная технологическая организация.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.13.0 <4.0.0'
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.13.0
+  cupertino_ui: ^1.1.8
+  flutter_localizations:
+    sdk: flutter
+
+  # State Management
+  flutter_bloc: ^8.1.6
+  equatable: ^2.0.5
+
+  # Dependency Injection
+  get_it: ^8.0.0
+  injectable: ^3.0.0
+
+  # Networking
+  dio: ^5.7.0
+  pretty_dio_logger: ^1.4.0
+
+  # Storage
+  flutter_secure_storage: ^10.0.0
+  shared_preferences: ^2.3.0
+
+  # Localization
+  intl: 0.20.3
+
+  # VPN & Network
+  connectivity_plus: ^6.0.0
+  network_info_plus: ^5.0.0
+  permission_handler: ^11.3.0
+
+  # UI
+  flutter_svg: ^2.0.10
+  cached_network_image: ^3.3.1
+  shimmer: ^3.0.0
+  lottie: ^3.1.0
+  google_fonts: ^9.0.0
+  flutter_animate: ^4.5.0
+
+  # Navigation
+  go_router: ^14.8.1
+
+  # QR Code
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^6.0.0
+
+  # Push Notifications
+  firebase_messaging: ^15.1.0
+  firebase_core: ^3.6.0
+  flutter_local_notifications: ^18.0.0
+
+  # Utilities
+  freezed_annotation: ^3.1.0
+  json_annotation: ^4.12.0
+  dartz: ^0.10.1
+  logger: ^2.4.0
+  uuid: ^4.4.0
+  path_provider: ^2.1.4
+  package_info_plus: ^8.0.0
+  device_info_plus: ^11.0.0
+  app_links: ^6.1.0
+  url_launcher: ^6.2.4
+
+  # Crypto
+  pointycastle: ^3.9.0
+  encrypt: ^5.0.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  build_runner: ^2.16.2
+  freezed: ^4.0.3
+  json_serializable: ^6.15.2
+  injectable_generator: ^3.1.4
+  flutter_gen_runner: ^5.15.1
+
+flutter:
+  uses-material-design: true
+  generate: true
+
+  fonts:
+    - family: SpaceGrotesk
+      fonts:
+        - asset: assets/fonts/SpaceGrotesk-Regular.ttf
+        - asset: assets/fonts/SpaceGrotesk-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/SpaceGrotesk-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/SpaceGrotesk-Bold.ttf
+          weight: 700
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+        - asset: assets/fonts/JetBrainsMono-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/JetBrainsMono-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/JetBrainsMono-Bold.ttf
+          weight: 700
+    - family: Orbitron
+      fonts:
+        - asset: assets/fonts/Orbitron-Regular.ttf
+        - asset: assets/fonts/Orbitron-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Orbitron-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Orbitron-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Orbitron-Black.ttf
+          weight: 900
