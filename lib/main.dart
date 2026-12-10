@@ -9,7 +9,10 @@ import 'injection_container.dart' as di;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  FlutterError.onError = (details) => _log('FLUTTER_ERR: ${details.exception}\n${details.stack}');
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    _log('FLUTTER_ERR: ${details.exception}\n${details.stack}');
+  };
 
   try {
     _log('=== START ===');

@@ -23,16 +23,24 @@ class VPNBloc extends Bloc<VPNEvent, VPNState> {
 
   Future<void> _onInitialize(VPNInitialize event, Emitter<VPNState> emit) async {
     emit(state.copyWith(status: VPNStatus.connecting));
-    final initialized = await VPNService.initialize();
-    if (initialized) {
+    try {
+      final initialized = await VPNService.initialize();
+      if (!initialized) {
+        emit(state.copyWith(
+          status: VPNStatus.failed,
+          error: 'Не удалось инициализировать VPN-службу',
+        ));
+        return;
+      }
+
       final servers = await VPNService.getServers();
       add(VPNServersLoaded(servers));
       final status = await VPNService.getStatus();
       add(VPNStatusUpdated(status));
-    } else {
+    } catch (error) {
       emit(state.copyWith(
         status: VPNStatus.failed,
-        error: 'Failed to initialize VPN service',
+        error: error.toString(),
       ));
     }
   }

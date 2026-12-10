@@ -36,6 +36,25 @@ import 'features/servers/domain/usecases/toggle_favorite_usecase.dart';
 import 'features/servers/presentation/bloc/servers_bloc.dart';
 import 'features/vpn/presentation/bloc/vpn_bloc.dart';
 import 'features/settings/presentation/bloc/settings_bloc.dart';
+import 'features/profile/data/datasources/profile_local_datasource.dart';
+import 'features/profile/data/datasources/profile_remote_datasource.dart';
+import 'features/profile/data/repositories/profile_repository_impl.dart';
+import 'features/profile/domain/repositories/profile_repository.dart';
+import 'features/profile/presentation/bloc/profile_bloc.dart';
+import 'features/subscription/data/datasources/subscription_remote_datasource.dart';
+import 'features/subscription/data/repositories/subscription_repository_impl.dart';
+import 'features/subscription/domain/repositories/subscription_repository.dart';
+import 'features/subscription/domain/usecases/get_plans_usecase.dart';
+import 'features/subscription/domain/usecases/get_subscription_usecase.dart';
+import 'features/subscription/domain/usecases/create_subscription_usecase.dart';
+import 'features/subscription/domain/usecases/validate_promo_usecase.dart';
+import 'features/subscription/presentation/bloc/subscription_bloc.dart';
+import 'features/profile/domain/usecases/get_profile_usecase.dart' as profile;
+import 'features/profile/domain/usecases/update_profile_usecase.dart' as profile;
+import 'features/profile/domain/usecases/change_password_usecase.dart' as profile;
+import 'features/profile/domain/usecases/register_device_usecase.dart' as profile;
+import 'features/profile/domain/usecases/list_devices_usecase.dart' as profile;
+import 'features/profile/domain/usecases/revoke_device_usecase.dart' as profile;
 
 final sl = GetIt.instance;
 
@@ -161,4 +180,70 @@ Future<void> initDependencies() async {
 
   // Settings - BLoC
   sl.registerFactory<SettingsBloc>(() => SettingsBloc());
+
+  // Profile - Data Sources and Repository
+  sl.registerLazySingleton<ProfileRemoteDataSource>(
+    () => ProfileRemoteDataSource(sl<DioClient>()),
+  );
+  sl.registerLazySingleton<ProfileLocalDataSource>(
+    () => ProfileLocalDataSource(sl<SecureStorage>()),
+  );
+  sl.registerLazySingleton<ProfileRepository>(
+    () => ProfileRepositoryImpl(
+      sl<ProfileRemoteDataSource>(),
+      sl<ProfileLocalDataSource>(),
+    ),
+  );
+
+  // Profile - Use Cases and BLoC
+  sl.registerLazySingleton(
+    () => profile.GetProfileUseCase(sl<ProfileRepository>()),
+  );
+  sl.registerLazySingleton(
+    () => profile.UpdateProfileUseCase(sl<ProfileRepository>()),
+  );
+  sl.registerLazySingleton(
+    () => profile.ChangePasswordUseCase(sl<ProfileRepository>()),
+  );
+  sl.registerLazySingleton(
+    () => profile.RegisterDeviceUseCase(sl<ProfileRepository>()),
+  );
+  sl.registerLazySingleton(
+    () => profile.ListDevicesUseCase(sl<ProfileRepository>()),
+  );
+  sl.registerLazySingleton(
+    () => profile.RevokeDeviceUseCase(sl<ProfileRepository>()),
+  );
+  sl.registerFactory<ProfileBloc>(
+    () => ProfileBloc(
+      getProfileUseCase: sl<profile.GetProfileUseCase>(),
+      updateProfileUseCase: sl<profile.UpdateProfileUseCase>(),
+      changePasswordUseCase: sl<profile.ChangePasswordUseCase>(),
+      registerDeviceUseCase: sl<profile.RegisterDeviceUseCase>(),
+      listDevicesUseCase: sl<profile.ListDevicesUseCase>(),
+      revokeDeviceUseCase: sl<profile.RevokeDeviceUseCase>(),
+    ),
+  );
+
+  // Subscription - Data Source and Repository
+  sl.registerLazySingleton<SubscriptionRemoteDataSource>(
+    () => SubscriptionRemoteDataSource(sl<DioClient>()),
+  );
+  sl.registerLazySingleton<SubscriptionRepository>(
+    () => SubscriptionRepositoryImpl(sl<SubscriptionRemoteDataSource>()),
+  );
+
+  // Subscription - Use Cases and BLoC
+  sl.registerLazySingleton(() => GetPlansUseCase(sl<SubscriptionRepository>()));
+  sl.registerLazySingleton(() => GetSubscriptionUseCase(sl<SubscriptionRepository>()));
+  sl.registerLazySingleton(() => CreateSubscriptionUseCase(sl<SubscriptionRepository>()));
+  sl.registerLazySingleton(() => ValidatePromoUseCase(sl<SubscriptionRepository>()));
+  sl.registerFactory<SubscriptionBloc>(
+    () => SubscriptionBloc(
+      getPlansUseCase: sl<GetPlansUseCase>(),
+      getSubscriptionUseCase: sl<GetSubscriptionUseCase>(),
+      createSubscriptionUseCase: sl<CreateSubscriptionUseCase>(),
+      validatePromoUseCase: sl<ValidatePromoUseCase>(),
+    ),
+  );
 }
