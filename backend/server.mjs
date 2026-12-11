@@ -561,6 +561,10 @@ app.patch('/api/admin/servers/:id', requireAdmin, (req, res) => {
   if (!old) return reject(res, 404, 'Сервер не найден.');
   try {
     const patch = parseServerInput(req.body || {}, true);
+    if (old.provisioned_at) {
+      const forbiddenFields = Object.keys(patch).filter((field) => !['name', 'country', 'code'].includes(field));
+      if (forbiddenFields.length) throw new Error('Для установленного WireGuard-узла можно изменить только название и локацию.');
+    }
     const next = { ...old, ...patch, code: (patch.code || old.code).toUpperCase(), updated_at: nowIso() };
     db.prepare(`UPDATE servers SET name = ?, country = ?, code = ?, endpoint = ?, status = ?, load = ?, ping = ?, updated_at = ? WHERE id = ?`)
       .run(next.name, next.country, next.code, next.endpoint, next.status, next.load, next.ping, next.updated_at, old.id);

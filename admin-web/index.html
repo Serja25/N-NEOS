@@ -119,6 +119,18 @@
         <div class="dialog-actions"><button class="secondary-button" value="cancel">Отмена</button><button class="primary-button" id="save-server" value="default">Сохранить узел</button></div>
       </form>
     </dialog>
+    <dialog id="edit-server-dialog" class="dialog">
+      <form id="edit-server-form">
+        <div class="dialog-top"><div><div class="eyebrow">РЕЕСТР ИНФРАСТРУКТУРЫ</div><h2>Редактировать сервер</h2></div><button class="close-button" id="close-edit-server" type="button" aria-label="Закрыть">×</button></div>
+        <label>Имя сервера<input name="name" required maxlength="80" /></label>
+        <div class="form-row"><label>Страна<input name="country" required maxlength="60" /></label><label>Код страны<input name="code" required maxlength="2" /></label></div>
+        <label>Адрес сервера<input name="endpoint" required maxlength="180" /></label>
+        <div class="form-row"><label>Статус<select name="status"><option value="online">В сети</option><option value="offline">Не в сети</option><option value="maintenance">Обслуживание</option></select></label><label>Загрузка, %<input name="load" type="number" min="0" max="100" required /></label></div>
+        <label>Пинг, мс<input name="ping" type="number" min="0" max="60000" placeholder="Не задан" /></label>
+        <p class="dialog-note" id="edit-server-note"></p>
+        <div class="dialog-actions"><button class="secondary-button" id="cancel-edit-server" type="button">Отмена</button><button class="primary-button" type="submit">Сохранить</button></div>
+      </form>
+    </dialog>
     <dialog id="admin-login-dialog" class="dialog login-dialog">
       <form id="admin-login-form">
         <div class="dialog-top"><div><div class="eyebrow">ЗАЩИЩЁННЫЙ ДОСТУП</div><h2>Вход оператора</h2></div><button class="close-button" id="close-login" type="button" aria-label="Закрыть">×</button></div>

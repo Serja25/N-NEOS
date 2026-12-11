@@ -43,6 +43,7 @@ let liveMode = false;
 let liveOverview = null;
 let wireguardStatus = null;
 let sshFingerprint = null;
+let editingServerId = null;
 
 async function apiRequest(path, { method = 'GET', body } = {}) {
   if (!apiOrigin || !apiToken) throw new Error('Сначала войдите в API.');
@@ -176,7 +177,7 @@ function serverRow(server, overview = false) {
     <td>${statusPill(server.provisioned_at ? 'configured' : server.status)}</td>
     <td><span class="load-cell"><span class="load-bar"><i style="width:${load}%"></i></span>${load}%</span></td>
     <td class="table-muted">${server.ping == null ? '—' : `${escapeHtml(server.ping)} мс`}</td>
-    ${overview ? '' : '<td><button class="icon-button remove-server" data-id="' + escapeHtml(server.id) + '" title="Удалить запись" aria-label="Удалить запись">×</button></td>'}
+    ${overview ? '' : '<td><div class="server-actions"><button class="icon-button edit-server" data-id="' + escapeHtml(server.id) + '" title="Редактировать сервер" aria-label="Редактировать сервер">✎</button><button class="icon-button remove-server" data-id="' + escapeHtml(server.id) + '" title="Удалить запись" aria-label="Удалить запись">×</button></div></td>'}
   </tr>`;
 }
 
@@ -444,6 +445,27 @@ document.querySelector('#logout-button').addEventListener('click', async () => {
 });
 
 document.querySelector('#servers-table').addEventListener('click', async (event) => {
+  const editButton = event.target.closest('.edit-server');
+  if (editButton) {
+    const server = state.servers.find((item) => item.id === editButton.dataset.id);
+    if (!server) return;
+    editingServerId = server.id;
+    const formElement = document.querySelector('#edit-server-form');
+    formElement.elements.name.value = server.name || '';
+    formElement.elements.country.value = server.country || '';
+    formElement.elements.code.value = server.code || '';
+    formElement.elements.endpoint.value = server.endpoint || '';
+    formElement.elements.status.value = server.status || 'offline';
+    formElement.elements.load.value = Number(server.load) || 0;
+    formElement.elements.ping.value = server.ping == null ? '' : server.ping;
+    const endpointFields = ['endpoint', 'status', 'load', 'ping'];
+    endpointFields.forEach((field) => { formElement.elements[field].disabled = liveMode && Boolean(server.provisioned_at); });
+    document.querySelector('#edit-server-note').textContent = liveMode && server.provisioned_at
+      ? 'Этот WireGuard-узел уже установлен. Здесь можно изменить название и локацию. Сетевой адрес и состояние службы требуют отдельного управления VPS.'
+      : 'Изменения сохранятся в реестре серверов.';
+    document.querySelector('#edit-server-dialog').showModal();
+    return;
+  }
   const button = event.target.closest('.remove-server');
   if (!button) return;
   if (liveMode) {
@@ -460,6 +482,49 @@ document.querySelector('#servers-table').addEventListener('click', async (event)
     showToast('Локальная демонстрационная запись удалена.');
   }
 });
+
+document.querySelector('#edit-server-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const formElement = event.currentTarget;
+  const server = state.servers.find((item) => item.id === editingServerId);
+  if (!server) {
+    document.querySelector('#edit-server-dialog').close();
+    return;
+  }
+  const patch = {
+    name: formElement.elements.name.value.trim(),
+    country: formElement.elements.country.value.trim(),
+    code: formElement.elements.code.value.trim().toUpperCase(),
+  };
+  if (!(liveMode && server.provisioned_at)) {
+    patch.endpoint = formElement.elements.endpoint.value.trim();
+    patch.status = formElement.elements.status.value;
+    patch.load = Number(formElement.elements.load.value);
+    patch.ping = formElement.elements.ping.value === '' ? null : Number(formElement.elements.ping.value);
+  }
+  const button = formElement.querySelector('[type="submit"]');
+  button.disabled = true;
+  try {
+    if (liveMode) {
+      await apiRequest(`/admin/servers/${encodeURIComponent(server.id)}`, { method: 'PATCH', body: patch });
+      await loadLiveData();
+    } else {
+      state.servers = state.servers.map((item) => item.id === server.id ? { ...item, ...patch } : item);
+      state.activity.unshift({ icon: '✎', text: `Узел ${patch.name} обновлён локально`, time: 'СЕЙЧАС' });
+      save();
+    }
+    document.querySelector('#edit-server-dialog').close();
+    showToast(liveMode ? 'Изменения сервера сохранены.' : 'Изменения сохранены в браузере.');
+  } catch (error) {
+    showToast(error.message || 'Не удалось сохранить изменения сервера.');
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.querySelector('#close-edit-server').addEventListener('click', () => document.querySelector('#edit-server-dialog').close());
+document.querySelector('#cancel-edit-server').addEventListener('click', () => document.querySelector('#edit-server-dialog').close());
+document.querySelector('#edit-server-dialog').addEventListener('close', () => { editingServerId = null; });
 
 document.querySelector('#dismiss-banner').addEventListener('click', () => {
   document.querySelector('.demo-banner').remove();
