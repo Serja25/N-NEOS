@@ -64,7 +64,7 @@ SQLite и ключи состояния Caddy находятся в именов
 | `GET` | `/api/admin/servers` | Реестр серверов |
 | `POST` | `/api/admin/servers/ssh-probe` | Получить отпечаток публичного SSH-хоста без отправки пароля |
 | `POST` | `/api/admin/servers/provision` | Проверить SSH-отпечаток, установить WireGuard и сохранить узел |
-| `PATCH, DELETE` | `/api/admin/servers/:id` | Редактировать/удалить запись; для настроенного WireGuard разрешены только название и локация; удаление не удаляет VPN с VPS |
+| `PATCH, DELETE` | `/api/admin/servers/:id` | Редактировать все поля записи/удалить её; изменение полей не перенастраивает WireGuard на VPS |
 | `GET` | `/api/admin/users` | Реестр пользователей |
 | `GET` | `/api/admin/plans` | Тарифы |
 | `GET` | `/api/admin/subscriptions` | Подписки |

@@ -458,11 +458,10 @@ document.querySelector('#servers-table').addEventListener('click', async (event)
     formElement.elements.status.value = server.status || 'offline';
     formElement.elements.load.value = Number(server.load) || 0;
     formElement.elements.ping.value = server.ping == null ? '' : server.ping;
-    const endpointFields = ['endpoint', 'status', 'load', 'ping'];
-    endpointFields.forEach((field) => { formElement.elements[field].disabled = liveMode && Boolean(server.provisioned_at); });
+    ['endpoint', 'status', 'load', 'ping'].forEach((field) => { formElement.elements[field].disabled = false; });
     document.querySelector('#edit-server-note').textContent = liveMode && server.provisioned_at
-      ? 'Этот WireGuard-узел уже установлен. Здесь можно изменить название и локацию. Сетевой адрес и состояние службы требуют отдельного управления VPS.'
-      : 'Изменения сохранятся в реестре серверов.';
+      ? 'Здесь редактируются данные реестра. Изменение адреса, статуса, загрузки или пинга не перенастраивает уже установленный WireGuard на VPS.'
+      : 'Можно изменить все поля этой записи. Изменения сохранятся в реестре серверов.';
     document.querySelector('#edit-server-dialog').showModal();
     return;
   }
