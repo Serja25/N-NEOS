@@ -1,4 +1,5 @@
 const STORE_KEY = 'neos.admin.preview.v1';
+const API_ORIGIN_KEY = 'neos.admin.api-origin.v1';
 const pageTitles = {
   overview: 'ОБЗОР', servers: 'СЕРВЕРЫ', users: 'ПОЛЬЗОВАТЕЛИ',
   plans: 'ПОДПИСКИ', security: 'БЕЗОПАСНОСТЬ', settings: 'НАСТРОЙКИ API',
@@ -20,9 +21,9 @@ const demoData = {
     { name: 'НЕОСЬ PRIVATE', price: '₽ 1 490', period: '/ месяц', description: 'Персональный контур для повышенных требований.', features: ['10 устройств', 'Выделенный IP', 'Расширенная поддержка'] },
   ],
   activity: [
-    { icon: '⌖', text: 'Узел <b>Frankfurt 01</b> добавлен в демонстрационный реестр', time: '10:42:16' },
-    { icon: '◎', text: 'Пользователь <b>Алексей Морозов</b> подключил устройство', time: '09:18:03' },
-    { icon: '◇', text: 'Активирован тариф <b>НЕОСЬ PRO</b>', time: 'ВЧЕРА · 21:06' },
+    { icon: '⌖', text: 'Узел Frankfurt 01 добавлен в демонстрационный реестр', time: '10:42:16' },
+    { icon: '◎', text: 'Пользователь Алексей Морозов подключил устройство', time: '09:18:03' },
+    { icon: '◇', text: 'Активирован тариф НЕОСЬ PRO', time: 'ВЧЕРА · 21:06' },
   ],
 };
 
@@ -36,6 +37,118 @@ function readData() {
 
 let state = readData();
 let toastTimer;
+let apiOrigin = localStorage.getItem(API_ORIGIN_KEY) || '';
+let apiToken = null;
+let liveMode = false;
+let liveOverview = null;
+let wireguardStatus = null;
+let sshFingerprint = null;
+
+async function apiRequest(path, { method = 'GET', body } = {}) {
+  if (!apiOrigin || !apiToken) throw new Error('Сначала войдите в API.');
+  const requestBody = body === undefined ? undefined : JSON.stringify(body);
+  if (body && typeof body === 'object' && typeof body.password === 'string') body.password = '';
+  const response = await fetch(`${apiOrigin}/api${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${apiToken}`,
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: requestBody,
+    cache: 'no-store',
+    credentials: 'same-origin',
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (response.status === 401 && path !== '/admin/logout') {
+    returnToPreview();
+    const loginDialog = document.querySelector('#admin-login-dialog');
+    if (!loginDialog.open) loginDialog.showModal();
+  }
+  if (!response.ok) throw new Error(payload.error?.message || `Ошибка API (${response.status}).`);
+  return payload.data;
+}
+
+function updateEnvironment() {
+  const pill = document.querySelector('#environment-pill');
+  pill.textContent = liveMode ? 'ЗАЩИЩЁННЫЙ API' : 'ПРЕДПРОСМОТР';
+  pill.classList.toggle('live', liveMode);
+  document.querySelector('.demo-banner')?.classList.toggle('is-hidden', liveMode);
+  document.querySelector('#logout-button').hidden = !liveMode;
+  document.querySelector('.org-state b').textContent = liveMode ? 'API' : 'LOCAL';
+  document.querySelector('#api-state').value = liveMode ? `Подключено · ${apiOrigin}` : 'Демо — API не подключён';
+  document.querySelector('#api-status-tag').textContent = liveMode ? 'ПОДКЛЮЧЕНО' : 'ДЕМО-РЕЖИМ';
+  document.querySelector('#api-status-tag').classList.toggle('good-tag', liveMode);
+  document.querySelector('#api-status-tag').classList.toggle('warn', !liveMode);
+  document.querySelector('#api-help').textContent = liveMode
+    ? 'API отвечает. Данные панели загружаются с backend.'
+    : 'Для live-режима нужен HTTPS и тот же домен для панели и API.';
+  document.querySelector('#security-auth-title').textContent = liveMode ? 'Авторизация администратора активна' : 'Авторизация не подключена';
+  document.querySelector('#security-auth-copy').textContent = liveMode
+    ? 'Вход защищён временным токеном; он хранится только до закрытия страницы.'
+    : 'Панель сейчас работает как локальный предпросмотр без входа. Для live-режима требуется backend с HTTPS и авторизацией администратора.';
+  document.querySelector('#security-auth-tag').textContent = liveMode ? 'ЗАЩИЩЁННЫЙ СЕАНС' : 'ТРЕБУЕТСЯ BACKEND';
+  document.querySelector('#security-auth-tag').classList.toggle('good-tag', liveMode);
+  document.querySelector('#security-auth-tag').classList.toggle('warn', !liveMode);
+  document.querySelector('#server-mode-note').lastChild.textContent = liveMode
+    ? 'Live-режим проверяет SSH-отпечаток и устанавливает WireGuard на поддерживаемую чистую Ubuntu/Debian. Пароль не сохраняется.'
+    : 'Демо-записи не создают VPN-туннели. Для настройки настоящего VPS подключите защищённый API.';
+  updateServerFormMode();
+}
+
+function updateServerFormMode() {
+  const formElement = document.querySelector('#server-form');
+  if (!formElement) return;
+  formElement.querySelectorAll('[data-live-only]').forEach((element) => {
+    if (element.id !== 'fingerprint-confirm-wrap') element.hidden = !liveMode;
+  });
+  formElement.querySelectorAll('[data-demo-only]').forEach((element) => { element.hidden = liveMode; });
+  formElement.elements.endpoint.required = !liveMode;
+  formElement.elements.load.required = !liveMode;
+  formElement.elements.host.required = liveMode;
+  formElement.elements.username.required = liveMode;
+  formElement.elements.password.required = liveMode;
+  document.querySelector('#save-server').textContent = liveMode ? 'Установить WireGuard' : 'Сохранить узел';
+  document.querySelector('#server-dialog-note').textContent = liveMode
+    ? 'Поддерживаются чистые Ubuntu 22.04/24.04 и Debian 12/13. После установки откройте указанный UDP-порт в панели VPS-провайдера. Пароль используется один раз и стирается после запроса.'
+    : 'В демо-режиме запись останется только в браузере и не настроит VPN-сервер.';
+  updateProvisionButton();
+}
+
+function updateProvisionButton() {
+  const button = document.querySelector('#save-server');
+  if (!button) return;
+  const formElement = document.querySelector('#server-form');
+  const fingerprintConfirmed = Boolean(formElement.elements.fingerprintConfirmed?.checked);
+  const installConfirmed = Boolean(formElement.elements.installConfirmed?.checked);
+  button.disabled = liveMode && !(sshFingerprint && fingerprintConfirmed && installConfirmed);
+}
+
+async function loadLiveData() {
+  const [overview, servers, users, plans, activity, wg] = await Promise.all([
+    apiRequest('/admin/overview'),
+    apiRequest('/admin/servers'),
+    apiRequest('/admin/users'),
+    apiRequest('/admin/plans'),
+    apiRequest('/admin/activity'),
+    apiRequest('/admin/wireguard/status'),
+  ]);
+  liveOverview = overview;
+  wireguardStatus = wg;
+  state = { servers, users, plans, activity };
+  liveMode = true;
+  updateEnvironment();
+  render();
+}
+
+function returnToPreview() {
+  apiToken = null;
+  liveMode = false;
+  liveOverview = null;
+  wireguardStatus = null;
+  state = readData();
+  updateEnvironment();
+  render();
+}
 
 function save() {
   localStorage.setItem(STORE_KEY, JSON.stringify(state));
@@ -49,8 +162,8 @@ function escapeHtml(value = '') {
 }
 
 function statusPill(status) {
-  const online = status === 'online' || status === 'active';
-  const label = status === 'online' ? 'В сети' : status === 'active' ? 'Активен' : status === 'pending' ? 'Ожидает' : 'Отключён';
+  const online = status === 'online' || status === 'active' || status === 'configured';
+  const label = status === 'configured' ? 'Настроен' : status === 'online' ? 'В сети' : status === 'active' ? 'Активен' : status === 'pending' ? 'Ожидает' : status === 'maintenance' ? 'Обслуживание' : status === 'disabled' ? 'Отключён' : status === 'offline' ? 'Не в сети' : 'Отключён';
   return `<span class="state-pill ${online ? '' : 'offline'}"><i class="status-dot ${online ? 'good' : ''}"></i>${label}</span>`;
 }
 
@@ -60,7 +173,7 @@ function serverRow(server, overview = false) {
     <td><span class="server-name"><span class="server-glyph">⌖</span><span>${escapeHtml(server.name)}<small class="server-id">${escapeHtml(server.id)}</small></span></span></td>
     <td>${escapeHtml(server.country)} <span class="country-code">${escapeHtml(server.code)}</span></td>
     ${overview ? '' : `<td class="table-muted">${escapeHtml(server.endpoint)}</td>`}
-    <td>${statusPill(server.status)}</td>
+    <td>${statusPill(server.provisioned_at ? 'configured' : server.status)}</td>
     <td><span class="load-cell"><span class="load-bar"><i style="width:${load}%"></i></span>${load}%</span></td>
     <td class="table-muted">${server.ping == null ? '—' : `${escapeHtml(server.ping)} мс`}</td>
     ${overview ? '' : '<td><button class="icon-button remove-server" data-id="' + escapeHtml(server.id) + '" title="Удалить запись" aria-label="Удалить запись">×</button></td>'}
@@ -69,24 +182,36 @@ function serverRow(server, overview = false) {
 
 function userRow(user) {
   const initials = user.name.split(/\s+/).slice(0, 2).map((part) => part[0] || '').join('').toUpperCase();
-  return `<tr><td><span class="user-name"><span class="user-avatar">${escapeHtml(initials)}</span>${escapeHtml(user.name)}</span></td><td class="table-muted">${escapeHtml(user.email)}</td><td>${escapeHtml(user.plan)}</td><td class="table-muted">${escapeHtml(user.devices)} / 5</td><td>${statusPill(user.state)}</td><td class="table-muted">${escapeHtml(user.created)}</td></tr>`;
+  const created = user.created || (user.created_at ? new Date(user.created_at).toLocaleDateString('ru-RU') : '—');
+  return `<tr><td><span class="user-name"><span class="user-avatar">${escapeHtml(initials)}</span>${escapeHtml(user.name)}</span></td><td class="table-muted">${escapeHtml(user.email)}</td><td>${escapeHtml(user.plan)}</td><td class="table-muted">${escapeHtml(user.devices)} / 5</td><td>${statusPill(user.state)}</td><td class="table-muted">${escapeHtml(created)}</td></tr>`;
 }
 
 function render() {
   const online = state.servers.filter((server) => server.status === 'online').length;
+  const configured = state.servers.filter((server) => Boolean(server.provisioned_at)).length;
   const activeUsers = state.users.filter((user) => user.state === 'active').length;
-  document.querySelector('#metric-online').textContent = online;
+  document.querySelector('#metric-server-heading').textContent = liveMode ? 'НАСТРОЕННЫЕ УЗЛЫ' : 'СЕРВЕРЫ В СЕТИ';
+  document.querySelector('#metric-online').textContent = liveMode ? configured : online;
   document.querySelector('#metric-total').textContent = state.servers.length;
-  document.querySelector('#metric-sessions').textContent = '—';
+  document.querySelector('#metric-sessions').textContent = liveOverview?.activeSessions ?? (liveMode ? '—' : '0');
   document.querySelector('#metric-users').textContent = state.users.length;
-  document.querySelector('#metric-subs').textContent = activeUsers;
-  document.querySelector('#metric-server-note').textContent = state.servers.length ? `${online} узлов доступны` : 'нет подключённых серверов';
-  document.querySelector('#metric-user-note').textContent = `${state.users.length} демонстрационных записей`;
+  document.querySelector('#metric-subs').textContent = liveOverview?.activeSubscriptions ?? (liveMode ? '—' : activeUsers);
+  document.querySelector('#metric-server-note').textContent = liveMode
+    ? (configured ? 'мониторинг доступности не подключён' : 'нет настроенных узлов')
+    : (state.servers.length ? `${online} узлов доступны` : 'нет подключённых серверов');
+  document.querySelector('#metric-user-note').textContent = liveMode ? 'учётные записи в базе API' : `${state.users.length} демонстрационных записей`;
   document.querySelector('#nav-server-count').textContent = state.servers.length;
   document.querySelector('#nav-user-count').textContent = state.users.length;
   document.querySelector('#servers-total').textContent = state.servers.length;
   document.querySelector('#users-total').textContent = state.users.length;
-  document.querySelector('#plan-active-count').textContent = activeUsers;
+  document.querySelector('#network-empty').classList.toggle('visible', liveMode ? !wireguardStatus?.connected : state.servers.length === 0);
+  document.querySelector('#network-empty strong').textContent = liveMode
+    ? (wireguardStatus?.configuredServers ? 'WireGuard установлен на VPS' : 'Сервер WireGuard не настроен')
+    : 'Карта ожидает подключения';
+  document.querySelector('#network-empty span').textContent = liveMode
+    ? (wireguardStatus?.message || 'Реестр сервера доступен, состояние туннеля пока неизвестно.')
+    : 'Добавьте сервер или укажите API.';
+  document.querySelector('#plan-active-count').textContent = liveOverview?.activeSubscriptions ?? activeUsers;
 
   const overviewRows = state.servers.slice(0, 4).map((server) => serverRow(server, true)).join('');
   document.querySelector('#overview-servers').innerHTML = overviewRows;
@@ -101,7 +226,10 @@ function render() {
     <div class="plan-price">${escapeHtml(plan.price)}<small> ${escapeHtml(plan.period)}</small></div>
     <p class="plan-description">${escapeHtml(plan.description)}</p><div class="plan-features">${plan.features.map((feature) => `<span>${escapeHtml(feature)}</span>`).join('')}</div></article>`).join('');
   document.querySelector('#activity-list').innerHTML = state.activity?.length
-    ? state.activity.map((item) => `<div class="activity-row"><span class="activity-glyph">${item.icon}</span><p>${item.text}<small>${escapeHtml(item.time)}</small></p></div>`).join('')
+    ? state.activity.map((item) => {
+      const time = item.time && item.time.includes('T') ? new Date(item.time).toLocaleString('ru-RU') : item.time;
+      return `<div class="activity-row"><span class="activity-glyph">${escapeHtml(item.icon || '◇')}</span><p>${escapeHtml(item.text)}<small>${escapeHtml(time)}</small></p></div>`;
+    }).join('')
     : '<div class="activity-empty">Событий пока нет.</div>';
   applySearch();
 }
@@ -138,10 +266,159 @@ document.querySelectorAll('[data-go]').forEach((button) => button.addEventListen
 document.querySelector('#server-search').addEventListener('input', applySearch);
 document.querySelector('#user-search').addEventListener('input', applySearch);
 
-document.querySelector('#add-server').addEventListener('click', () => document.querySelector('#server-dialog').showModal());
-document.querySelector('#server-form').addEventListener('submit', (event) => {
+document.querySelector('#api-url').value = apiOrigin;
+document.querySelector('#save-api-url').addEventListener('click', () => {
+  try {
+    const entered = new URL(document.querySelector('#api-url').value.trim());
+    const localHttp = ['localhost', '127.0.0.1'].includes(entered.hostname) && entered.protocol === 'http:';
+    if (entered.protocol !== 'https:' && !localHttp) throw new Error('Для подключения нужен HTTPS.');
+    if (location.protocol === 'file:' || entered.origin !== location.origin) {
+      throw new Error('Откройте панель и API по одному HTTPS-адресу.');
+    }
+    apiOrigin = entered.origin;
+    localStorage.setItem(API_ORIGIN_KEY, apiOrigin);
+    document.querySelector('#admin-login-form').reset();
+    document.querySelector('#login-error').textContent = '';
+    document.querySelector('#admin-login-dialog').showModal();
+  } catch (error) {
+    showToast(error.message || 'Проверьте адрес API.');
+  }
+});
+
+document.querySelector('#clear-api-url').addEventListener('click', () => {
+  if (liveMode) apiRequest('/admin/logout', { method: 'POST' }).catch(() => {});
+  localStorage.removeItem(API_ORIGIN_KEY);
+  apiOrigin = '';
+  document.querySelector('#api-url').value = '';
+  document.querySelector('#admin-login-dialog').close();
+  returnToPreview();
+  showToast('Панель переключена в режим предпросмотра.');
+});
+
+document.querySelector('#admin-login-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const form = new FormData(event.currentTarget);
+  const formElement = event.currentTarget;
+  const form = new FormData(formElement);
+  const errorLabel = document.querySelector('#login-error');
+  errorLabel.textContent = '';
+  try {
+    const response = await fetch(`${apiOrigin}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: form.get('email'), password: form.get('password') }),
+      cache: 'no-store',
+      credentials: 'same-origin',
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error?.message || 'Не удалось войти.');
+    apiToken = payload.data.token;
+    await loadLiveData();
+    document.querySelector('#admin-login-dialog').close();
+    formElement.reset();
+    showToast('Подключено к защищённому API.');
+  } catch (error) {
+    apiToken = null;
+    errorLabel.textContent = error.message || 'Не удалось подключиться к API.';
+  }
+});
+
+document.querySelector('#stay-demo').addEventListener('click', () => document.querySelector('#admin-login-dialog').close());
+document.querySelector('#close-login').addEventListener('click', () => document.querySelector('#admin-login-dialog').close());
+
+document.querySelector('#add-server').addEventListener('click', () => {
+  const formElement = document.querySelector('#server-form');
+  formElement.reset();
+  sshFingerprint = null;
+  document.querySelector('#ssh-probe-result').textContent = '';
+  document.querySelector('#fingerprint-confirm-wrap').hidden = true;
+  updateServerFormMode();
+  document.querySelector('#server-dialog').showModal();
+});
+
+document.querySelector('#server-form').elements.host.addEventListener('input', () => {
+  sshFingerprint = null;
+  document.querySelector('#ssh-probe-result').textContent = '';
+  document.querySelector('#fingerprint-confirm-wrap').hidden = true;
+  document.querySelector('#server-form').elements.fingerprintConfirmed.checked = false;
+  updateProvisionButton();
+});
+document.querySelector('#server-form').elements.sshPort.addEventListener('input', () => {
+  sshFingerprint = null;
+  document.querySelector('#ssh-probe-result').textContent = '';
+  document.querySelector('#fingerprint-confirm-wrap').hidden = true;
+  document.querySelector('#server-form').elements.fingerprintConfirmed.checked = false;
+  updateProvisionButton();
+});
+document.querySelector('#server-form').elements.fingerprintConfirmed.addEventListener('change', updateProvisionButton);
+document.querySelector('#server-form').elements.installConfirmed.addEventListener('change', updateProvisionButton);
+document.querySelector('#probe-ssh').addEventListener('click', async () => {
+  const formElement = document.querySelector('#server-form');
+  const host = String(formElement.elements.host.value).trim();
+  const sshPort = Number(formElement.elements.sshPort.value) || 22;
+  const result = document.querySelector('#ssh-probe-result');
+  const button = document.querySelector('#probe-ssh');
+  sshFingerprint = null;
+  formElement.elements.fingerprintConfirmed.checked = false;
+  document.querySelector('#fingerprint-confirm-wrap').hidden = true;
+  updateProvisionButton();
+  button.disabled = true;
+  result.textContent = 'Проверяем SSH и считываем открытый отпечаток… пароль пока не отправляется.';
+  try {
+    const data = await apiRequest('/admin/servers/ssh-probe', { method: 'POST', body: { host, sshPort } });
+    if (host !== String(formElement.elements.host.value).trim() || sshPort !== (Number(formElement.elements.sshPort.value) || 22)) return;
+    sshFingerprint = data.fingerprint;
+    result.textContent = `Отпечаток SSH: ${data.fingerprint}. Сверьте его с консолью VPS-провайдера перед продолжением.`;
+    document.querySelector('#fingerprint-confirm-wrap').hidden = false;
+  } catch (error) {
+    result.textContent = error.message || 'Не удалось проверить SSH.';
+  } finally {
+    button.disabled = false;
+    updateProvisionButton();
+  }
+});
+document.querySelector('#server-dialog').addEventListener('close', () => {
+  const formElement = document.querySelector('#server-form');
+  formElement.elements.password.value = '';
+  sshFingerprint = null;
+  document.querySelector('#ssh-probe-result').textContent = '';
+});
+document.querySelector('#server-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const formElement = event.currentTarget;
+  const form = new FormData(formElement);
+  if (liveMode) {
+    if (!sshFingerprint || !form.get('fingerprintConfirmed') || !form.get('installConfirmed')) {
+      showToast('Сначала проверьте SSH, сверьте отпечаток и подтвердите установку.');
+      return;
+    }
+    const payload = {
+      name: String(form.get('name')).trim(),
+      country: String(form.get('country')).trim(),
+      code: String(form.get('code')).trim().toUpperCase(),
+      host: String(form.get('host')).trim(),
+      sshPort: Number(form.get('sshPort')) || 22,
+      wgPort: Number(form.get('wgPort')) || 51820,
+      username: String(form.get('username')).trim(),
+      password: String(form.get('password') || ''),
+      fingerprint: sshFingerprint,
+    };
+    form.delete('password');
+    document.querySelector('#save-server').disabled = true;
+    try {
+      await apiRequest('/admin/servers/provision', { method: 'POST', body: payload });
+      await loadLiveData();
+      document.querySelector('#server-dialog').close();
+      formElement.reset();
+      showToast('WireGuard установлен. Проверьте и откройте UDP-порт в панели VPS-провайдера.');
+    } catch (error) {
+      showToast(error.message || 'Не удалось настроить VPS.');
+    } finally {
+      payload.password = '';
+      formElement.elements.password.value = '';
+      updateProvisionButton();
+    }
+    return;
+  }
   const server = {
     id: `local-${Date.now().toString(36)}`,
     name: String(form.get('name')).trim(),
@@ -153,19 +430,35 @@ document.querySelector('#server-form').addEventListener('submit', (event) => {
     status: 'offline',
   };
   state.servers.unshift(server);
-  state.activity.unshift({ icon: '⌖', text: `Узел <b>${escapeHtml(server.name)}</b> добавлен локально`, time: 'СЕЙЧАС' });
+  state.activity.unshift({ icon: '⌖', text: `Узел ${server.name} добавлен локально`, time: 'СЕЙЧАС' });
   save();
-  event.currentTarget.reset();
-  document.querySelector('#server-dialog').close();
   showToast('Демонстрационный узел добавлен в браузер.');
+  formElement.reset();
+  document.querySelector('#server-dialog').close();
 });
 
-document.querySelector('#servers-table').addEventListener('click', (event) => {
+document.querySelector('#logout-button').addEventListener('click', async () => {
+  try { await apiRequest('/admin/logout', { method: 'POST' }); } catch (_) { /* Clear the local token if the API is offline. */ }
+  returnToPreview();
+  showToast('Сеанс оператора завершён.');
+});
+
+document.querySelector('#servers-table').addEventListener('click', async (event) => {
   const button = event.target.closest('.remove-server');
   if (!button) return;
-  state.servers = state.servers.filter((server) => server.id !== button.dataset.id);
-  save();
-  showToast('Локальная демонстрационная запись удалена.');
+  if (liveMode) {
+    try {
+      await apiRequest(`/admin/servers/${encodeURIComponent(button.dataset.id)}`, { method: 'DELETE' });
+      await loadLiveData();
+      showToast('Запись удалена из API. WireGuard не затронут.');
+    } catch (error) {
+      showToast(error.message || 'Не удалось удалить сервер.');
+    }
+  } else {
+    state.servers = state.servers.filter((server) => server.id !== button.dataset.id);
+    save();
+    showToast('Локальная демонстрационная запись удалена.');
+  }
 });
 
 document.querySelector('#dismiss-banner').addEventListener('click', () => {
@@ -174,19 +467,29 @@ document.querySelector('#dismiss-banner').addEventListener('click', () => {
 });
 if (sessionStorage.getItem('neos.banner.dismissed') === '1') document.querySelector('.demo-banner').remove();
 
-document.querySelector('#refresh-button').addEventListener('click', () => {
-  state = readData();
-  render();
-  showToast('Локальный просмотр обновлён.');
+document.querySelector('#refresh-button').addEventListener('click', async () => {
+  if (liveMode) {
+    try {
+      await loadLiveData();
+      showToast('Данные обновлены с API.');
+    } catch (error) {
+      showToast(error.message || 'Не удалось обновить данные.');
+    }
+  } else {
+    state = readData();
+    render();
+    showToast('Локальный просмотр обновлён.');
+  }
 });
 
 document.querySelector('#copy-api-contract').addEventListener('click', async () => {
   const endpoints = [
-    'GET /api/admin/overview', 'GET|POST|PATCH|DELETE /api/admin/servers',
-    'GET|POST|PATCH /api/admin/users', 'GET|POST|PATCH /api/admin/plans',
-    'GET /api/admin/subscriptions', 'GET /api/v1/servers',
-    'GET /api/v1/servers/groups', 'GET /api/v1/subscription/plans',
-    'POST /api/v1/vpn/config (per-user/device WireGuard config)',
+    'GET /api/health', 'POST /api/admin/login', 'GET /api/admin/session',
+    'POST /api/admin/logout', 'GET /api/admin/overview',
+    'GET|POST|PATCH|DELETE /api/admin/servers', 'GET /api/admin/users',
+    'POST /api/admin/servers/ssh-probe', 'POST /api/admin/servers/provision',
+    'GET /api/admin/plans', 'GET /api/admin/subscriptions',
+    'GET /api/admin/activity', 'GET /api/admin/wireguard/status',
   ].join('\n');
   try {
     await navigator.clipboard.writeText(endpoints);
@@ -200,4 +503,8 @@ const dateLabel = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', day: 'nume
 document.querySelector('#today-label').textContent = dateLabel.format(new Date()).toUpperCase();
 const initialPage = location.hash.slice(1);
 openPage(pageTitles[initialPage] ? initialPage : 'overview');
+updateEnvironment();
 render();
+if (apiOrigin && location.protocol !== 'file:' && apiOrigin === location.origin) {
+  document.querySelector('#admin-login-dialog').showModal();
+}

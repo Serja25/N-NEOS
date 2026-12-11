@@ -1,0 +1,44 @@
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NEOS_ADMIN_EMAIL: ${NEOS_ADMIN_EMAIL:?Set NEOS_ADMIN_EMAIL in backend/.env}
+      NEOS_ADMIN_PASSWORD: ${NEOS_ADMIN_PASSWORD:?Set NEOS_ADMIN_PASSWORD in backend/.env}
+      NEOS_DB_PATH: /app/data/neos.sqlite
+      PORT: 3000
+      HOST: 0.0.0.0
+    volumes:
+      - neos-data:/app/data
+    expose:
+      - "3000"
+    networks:
+      - neos-private
+
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:?Set ADMIN_DOMAIN in backend/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../admin-web:/srv/admin:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - neos-private
+
+networks:
+  neos-private:
+
+volumes:
+  neos-data:
+  caddy-data:
+  caddy-config:
