@@ -17,12 +17,12 @@ services:
       - neos-private
 
   web:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     depends_on:
       - api
     environment:
-      ADMIN_DOMAIN: ${ADMIN_DOMAIN:?Set ADMIN_DOMAIN in backend/.env}
+      ADMIN_HOST: ${ADMIN_HOST:?Set ADMIN_HOST in backend/.env}
     ports:
       - "80:80"
       - "443:443"

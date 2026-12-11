@@ -58,7 +58,9 @@ function clearServerDraft() {
 
 let state = readData();
 let toastTimer;
-let apiOrigin = localStorage.getItem(API_ORIGIN_KEY) || '';
+let apiOrigin = location.protocol === 'https:'
+  ? location.origin
+  : (localStorage.getItem(API_ORIGIN_KEY) || '');
 let apiToken = null;
 let liveMode = false;
 let liveOverview = null;
@@ -103,7 +105,7 @@ function updateEnvironment() {
   document.querySelector('#api-status-tag').classList.toggle('warn', !liveMode);
   document.querySelector('#api-help').textContent = liveMode
     ? 'API отвечает. Данные панели загружаются с backend.'
-    : 'Для live-режима нужен HTTPS и тот же домен для панели и API.';
+    : 'Для live-режима нужен HTTPS. Панель и API используют один адрес.';
   document.querySelector('#security-auth-title').textContent = liveMode ? 'Авторизация администратора активна' : 'Авторизация не подключена';
   document.querySelector('#security-auth-copy').textContent = liveMode
     ? 'Вход защищён временным токеном; он хранится только до закрытия страницы.'

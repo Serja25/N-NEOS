@@ -1,4 +1,10 @@
-{$ADMIN_DOMAIN} {
+{$ADMIN_HOST} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+		}
+	}
 	encode zstd gzip
 	header {
 		X-Content-Type-Options nosniff
