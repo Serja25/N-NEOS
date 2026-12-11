@@ -101,7 +101,7 @@
 
     <dialog id="server-dialog" class="dialog">
       <form method="dialog" id="server-form">
-        <div class="dialog-top"><div><div class="eyebrow">НОВЫЙ УЗЕЛ</div><h2>Добавить сервер</h2></div><button class="close-button" value="cancel" aria-label="Закрыть">×</button></div>
+        <div class="dialog-top"><div><div class="eyebrow">НОВЫЙ УЗЕЛ</div><h2>Добавить сервер</h2></div><button class="close-button" id="close-server-dialog" type="button" aria-label="Закрыть">×</button></div>
         <label>Имя сервера<input name="name" required maxlength="60" placeholder="NEOS · Frankfurt 01" /></label>
         <div class="form-row"><label>Страна<input name="country" required maxlength="40" placeholder="Германия" /></label><label>Код страны<input name="code" required maxlength="2" placeholder="DE" /></label></div>
         <label data-live-only hidden>Публичный IPv4 VPS<input name="host" inputmode="decimal" autocomplete="off" placeholder="IP-адрес из панели VPS-провайдера" /></label>
@@ -116,7 +116,8 @@
         <div class="form-row" data-demo-only><label>Загрузка, %<input name="load" type="number" min="0" max="100" value="0" required /></label><label>Пинг, мс<input name="ping" type="number" min="0" placeholder="—" /></label></div>
         <label class="confirm-check install-confirm" id="install-confirm-wrap" data-live-only hidden><input name="installConfirmed" type="checkbox" /><span>Подтверждаю установку WireGuard и включение IPv4-переадресации на этом VPS. Существующую конфигурацию WireGuard система не перезаписывает.</span></label>
         <p class="dialog-note" id="server-dialog-note">В демо-режиме запись останется только в браузере и не настроит VPN-сервер.</p>
-        <div class="dialog-actions"><button class="secondary-button" value="cancel">Отмена</button><button class="primary-button" id="save-server" value="default">Сохранить узел</button></div>
+        <div class="draft-status" id="server-draft-status" hidden><span>Черновик восстановлен из этого браузера. Пароль SSH нужно ввести заново.</span><button class="text-action" id="clear-server-draft" type="button">Удалить черновик</button></div>
+        <div class="dialog-actions"><button class="secondary-button" id="cancel-server" type="button">Отмена</button><button class="secondary-button" id="save-server-draft" type="button">Сохранить черновик</button><button class="primary-button" id="save-server" type="submit">Сохранить узел</button></div>
       </form>
     </dialog>
     <dialog id="edit-server-dialog" class="dialog">

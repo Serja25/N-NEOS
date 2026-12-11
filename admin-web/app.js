@@ -1,5 +1,6 @@
 const STORE_KEY = 'neos.admin.preview.v1';
 const API_ORIGIN_KEY = 'neos.admin.api-origin.v1';
+const SERVER_DRAFT_KEY = 'neos.admin.server-draft.v1';
 const pageTitles = {
   overview: 'ОБЗОР', servers: 'СЕРВЕРЫ', users: 'ПОЛЬЗОВАТЕЛИ',
   plans: 'ПОДПИСКИ', security: 'БЕЗОПАСНОСТЬ', settings: 'НАСТРОЙКИ API',
@@ -33,6 +34,26 @@ function readData() {
     if (saved && Array.isArray(saved.servers) && Array.isArray(saved.users)) return saved;
   } catch (_) { /* Start with the visible demo dataset. */ }
   return structuredClone(demoData);
+}
+
+function readServerDraft() {
+  try {
+    const draft = JSON.parse(localStorage.getItem(SERVER_DRAFT_KEY));
+    return draft && typeof draft === 'object' && !Array.isArray(draft) ? draft : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeServerDraft(formElement) {
+  const form = new FormData(formElement);
+  const fields = ['name', 'country', 'code', 'endpoint', 'load', 'ping', 'host', 'sshPort', 'wgPort', 'username'];
+  const draft = Object.fromEntries(fields.map((field) => [field, String(form.get(field) ?? '')]));
+  localStorage.setItem(SERVER_DRAFT_KEY, JSON.stringify(draft));
+}
+
+function clearServerDraft() {
+  localStorage.removeItem(SERVER_DRAFT_KEY);
 }
 
 let state = readData();
@@ -333,7 +354,33 @@ document.querySelector('#add-server').addEventListener('click', () => {
   document.querySelector('#ssh-probe-result').textContent = '';
   document.querySelector('#fingerprint-confirm-wrap').hidden = true;
   updateServerFormMode();
+  const draft = readServerDraft();
+  if (draft) {
+    for (const field of ['name', 'country', 'code', 'endpoint', 'load', 'ping', 'host', 'sshPort', 'wgPort', 'username']) {
+      if (draft[field] !== undefined && formElement.elements[field]) formElement.elements[field].value = draft[field];
+    }
+    document.querySelector('#server-draft-status').hidden = false;
+  } else {
+    document.querySelector('#server-draft-status').hidden = true;
+  }
   document.querySelector('#server-dialog').showModal();
+});
+
+document.querySelector('#cancel-server').addEventListener('click', () => document.querySelector('#server-dialog').close());
+document.querySelector('#close-server-dialog').addEventListener('click', () => document.querySelector('#server-dialog').close());
+document.querySelector('#save-server-draft').addEventListener('click', () => {
+  try {
+    writeServerDraft(document.querySelector('#server-form'));
+    document.querySelector('#server-dialog').close();
+    showToast('Черновик сохранён в этом браузере. Сервер не добавлен.');
+  } catch (_) {
+    showToast('Не удалось сохранить черновик в этом браузере.');
+  }
+});
+document.querySelector('#clear-server-draft').addEventListener('click', () => {
+  clearServerDraft();
+  document.querySelector('#server-draft-status').hidden = true;
+  showToast('Черновик удалён.');
 });
 
 document.querySelector('#server-form').elements.host.addEventListener('input', () => {
@@ -408,6 +455,7 @@ document.querySelector('#server-form').addEventListener('submit', async (event) 
     try {
       await apiRequest('/admin/servers/provision', { method: 'POST', body: payload });
       await loadLiveData();
+      clearServerDraft();
       document.querySelector('#server-dialog').close();
       formElement.reset();
       showToast('WireGuard установлен. Проверьте и откройте UDP-порт в панели VPS-провайдера.');
@@ -432,6 +480,7 @@ document.querySelector('#server-form').addEventListener('submit', async (event) 
   };
   state.servers.unshift(server);
   state.activity.unshift({ icon: '⌖', text: `Узел ${server.name} добавлен локально`, time: 'СЕЙЧАС' });
+  clearServerDraft();
   save();
   showToast('Демонстрационный узел добавлен в браузер.');
   formElement.reset();
