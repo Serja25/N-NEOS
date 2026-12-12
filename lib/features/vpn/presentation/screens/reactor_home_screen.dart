@@ -9,6 +9,7 @@ import 'package:neos/core/theme/app_theme.dart';
 import '../../data/vpn_service.dart';
 import '../bloc/vpn_bloc.dart';
 import 'reactor_painters.dart';
+import 'server_map_screen.dart';
 import 'wireguard_qr_scanner_screen.dart';
 
 /// Главный экран НЕОСЬ с энергетическим порталом и голографической картой
