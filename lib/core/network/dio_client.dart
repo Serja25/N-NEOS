@@ -19,7 +19,7 @@ class DioClient {
         'Accept': 'application/json',
         'User-Agent': 'NOVA-VPN/${AppConstants.appVersion} (${AppConstants.buildNumber})',
       },
-      validateStatus: (status) => status != null && status < 500,
+      validateStatus: (status) => status != null && status >= 200 && status < 300,
     ));
 
     _setupInterceptors();
@@ -38,22 +38,29 @@ class DioClient {
         return handler.next(options);
       },
       onError: (error, handler) async {
+        final responseBody = error.response?.data;
+        final apiMessage = responseBody is Map && responseBody['error'] is Map
+            ? (responseBody['error'] as Map)['message']
+            : null;
+        final requestError = apiMessage is String && apiMessage.isNotEmpty
+            ? error.copyWith(message: apiMessage)
+            : error;
         // Handle 401 - token expired
-        if (error.response?.statusCode == 401) {
+        if (requestError.response?.statusCode == 401 && !requestError.requestOptions.path.contains('/auth/')) {
           final refreshed = await _refreshToken();
           if (refreshed) {
             // Retry original request
             final accessToken = await _storage.getAccessToken();
             if (accessToken != null) {
-              error.requestOptions.headers['Authorization'] = 'Bearer $accessToken';
-              return handler.resolve(await _dio.fetch(error.requestOptions));
+              requestError.requestOptions.headers['Authorization'] = 'Bearer $accessToken';
+              return handler.resolve(await _dio.fetch(requestError.requestOptions));
             }
           }
           // If refresh failed, logout
           await _storage.clearAuthTokens();
           // Notify auth bloc (would need event bus or stream)
         }
-        return handler.next(error);
+        return handler.next(requestError);
       },
     ));
 

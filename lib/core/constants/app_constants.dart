@@ -7,7 +7,7 @@ class AppConstants {
   // API
   static const String baseUrl = String.fromEnvironment(
     'BASE_URL',
-    defaultValue: 'https://api.neos.local/api/v1',
+    defaultValue: 'https://150.251.143.107/api/v1',
   );
   static const String wsUrl = String.fromEnvironment(
     'WS_URL',

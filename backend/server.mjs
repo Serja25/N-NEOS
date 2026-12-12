@@ -67,7 +67,23 @@ db.exec(`
     plan TEXT NOT NULL DEFAULT '—',
     devices INTEGER NOT NULL DEFAULT 0 CHECK(devices >= 0),
     state TEXT NOT NULL CHECK(state IN ('active', 'pending', 'disabled')),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    phone TEXT,
+    avatar_url TEXT,
+    password_salt TEXT,
+    password_hash TEXT,
+    email_verified INTEGER NOT NULL DEFAULT 0 CHECK(email_verified IN (0, 1)),
+    phone_verified INTEGER NOT NULL DEFAULT 0 CHECK(phone_verified IN (0, 1))
+  );
+  CREATE TABLE IF NOT EXISTS user_sessions (
+    access_token_hash TEXT PRIMARY KEY,
+    refresh_token_hash TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    access_expires_at INTEGER NOT NULL,
+    refresh_expires_at INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT
   );
   CREATE TABLE IF NOT EXISTS plans (
     id TEXT PRIMARY KEY,
@@ -105,6 +121,13 @@ for (const [column, definition] of Object.entries({
 })) {
   if (!serverColumns.has(column)) db.exec(`ALTER TABLE servers ADD COLUMN ${column} ${definition}`);
 }
+const userColumns = new Set(db.prepare('PRAGMA table_info(users)').all().map((column) => column.name));
+for (const [column, definition] of Object.entries({
+  updated_at: 'TEXT', phone: 'TEXT', avatar_url: 'TEXT', password_salt: 'TEXT', password_hash: 'TEXT',
+  email_verified: 'INTEGER NOT NULL DEFAULT 0', phone_verified: 'INTEGER NOT NULL DEFAULT 0',
+})) {
+  if (!userColumns.has(column)) db.exec(`ALTER TABLE users ADD COLUMN ${column} ${definition}`);
+}
 
 const nowIso = () => new Date().toISOString();
 const id = () => crypto.randomUUID();
@@ -127,7 +150,11 @@ function bootstrapAdmin() {
 
 bootstrapAdmin();
 db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
-const sessionCleanup = setInterval(() => db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now()), 30 * 60 * 1000);
+db.prepare('DELETE FROM user_sessions WHERE refresh_expires_at <= ? OR revoked_at IS NOT NULL').run(Date.now());
+const sessionCleanup = setInterval(() => {
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+  db.prepare('DELETE FROM user_sessions WHERE refresh_expires_at <= ? OR revoked_at IS NOT NULL').run(Date.now());
+}, 30 * 60 * 1000);
 sessionCleanup.unref();
 
 const app = express();
@@ -148,6 +175,8 @@ const operationLimits = new Map();
 const loginWindowMs = 15 * 60 * 1000;
 const loginMaxAttempts = 6;
 const sessionDurationMs = 8 * 60 * 60 * 1000;
+const userAccessDurationMs = 30 * 60 * 1000;
+const userRefreshDurationMs = 30 * 24 * 60 * 60 * 1000;
 const installerPath = path.join(here, 'provision', 'wireguard-install.sh');
 
 function allowOperation(key, limit, windowMs) {
@@ -498,6 +527,49 @@ function mapUser(row) {
   return { ...row, devices: Number(row.devices) };
 }
 
+function publicUser(row) {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    phone: row.phone || null,
+    avatar_url: row.avatar_url || null,
+    email_verified: Boolean(row.email_verified),
+    phone_verified: Boolean(row.phone_verified),
+    is_active: row.state === 'active',
+    created_at: row.created_at,
+    updated_at: row.updated_at || row.created_at,
+  };
+}
+
+function parseUserRegistration(body) {
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  if (email.length > 254 || !/^\S+@\S+\.\S+$/.test(email)) throw new Error('Укажите корректный адрес электронной почты.');
+  const name = cleanText(body.name, 'Имя', 80);
+  const password = body.password;
+  if (typeof password !== 'string' || password.length < 8 || password.length > 200 || /[\r\n\0]/.test(password)
+    || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password)) {
+    throw new Error('Пароль: минимум 8 символов, заглавная и строчная латинские буквы и цифра.');
+  }
+  const phone = body.phone == null || body.phone === '' ? null : cleanText(body.phone, 'Телефон', 32);
+  return { email, name, password, phone };
+}
+
+function createUserSession(userId) {
+  const accessToken = crypto.randomBytes(32).toString('base64url');
+  const refreshToken = crypto.randomBytes(48).toString('base64url');
+  const createdAt = nowIso();
+  const accessExpiresAt = Date.now() + userAccessDurationMs;
+  const refreshExpiresAt = Date.now() + userRefreshDurationMs;
+  db.prepare(`INSERT INTO user_sessions(
+    access_token_hash, refresh_token_hash, user_id, access_expires_at, refresh_expires_at, created_at
+  ) VALUES (?, ?, ?, ?, ?, ?)`).run(
+    tokenDigest(accessToken), tokenDigest(refreshToken), userId,
+    accessExpiresAt, refreshExpiresAt, createdAt,
+  );
+  return { access_token: accessToken, refresh_token: refreshToken, expires_at: accessExpiresAt };
+}
+
 function mapPlan(row) {
   return { ...row, features: JSON.parse(row.features_json), featured: Boolean(row.featured), enabled: Boolean(row.enabled) };
 }
@@ -521,7 +593,139 @@ function requireAdmin(req, res, next) {
   next();
 }
 
+function requireUser(req, res, next) {
+  const match = /^Bearer\s+([A-Za-z0-9_-]{32,})$/.exec(req.get('authorization') || '');
+  if (!match) return reject(res, 401, 'Войдите в аккаунт НЕОСЬ.');
+  const accessHash = tokenDigest(match[1]);
+  const session = db.prepare(`SELECT user_sessions.access_expires_at, users.*
+    FROM user_sessions JOIN users ON users.id = user_sessions.user_id
+    WHERE user_sessions.access_token_hash = ? AND user_sessions.revoked_at IS NULL`).get(accessHash);
+  if (!session || session.access_expires_at <= Date.now() || session.state !== 'active') {
+    return reject(res, 401, 'Сеанс завершён. Войдите снова.');
+  }
+  req.user = publicUser(session);
+  next();
+}
+
 app.get('/api/health', (_req, res) => res.json({ data: { status: 'ok', api: 'neos-control', vpnAdapter: 'ssh-wireguard-provisioner' } }));
+
+app.post('/api/v1/auth/register', (req, res) => {
+  const limitKey = `user-register:${req.ip || 'unknown'}`;
+  if (!allowOperation(limitKey, 5, 60 * 60 * 1000)) return reject(res, 429, 'Слишком много регистраций. Попробуйте позже.');
+  let input;
+  try { input = parseUserRegistration(req.body || {}); }
+  catch (error) {
+    if (req.body && typeof req.body === 'object') delete req.body.password;
+    return reject(res, 400, error.message);
+  }
+  if (req.body && typeof req.body === 'object') delete req.body.password;
+  if (db.prepare('SELECT id FROM users WHERE email = ?').get(input.email)) {
+    input.password = '';
+    return reject(res, 409, 'Аккаунт с таким email уже существует.');
+  }
+  const userId = id();
+  const timestamp = nowIso();
+  const salt = crypto.randomBytes(16).toString('hex');
+  const passwordDigest = passwordHash(input.password, salt);
+  try {
+    db.prepare(`INSERT INTO users(
+      id, name, email, plan, devices, state, created_at, updated_at, phone, password_salt, password_hash,
+      email_verified, phone_verified
+    ) VALUES (?, ?, ?, '—', 0, 'active', ?, ?, ?, ?, ?, 0, 0)`)
+      .run(userId, input.name, input.email, timestamp, timestamp, input.phone, salt, passwordDigest);
+    const tokens = createUserSession(userId);
+    const user = publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(userId));
+    addActivity('Создан аккаунт пользователя', `${user.name} · ${user.email}`);
+    return res.status(201).json({ user, ...tokens });
+  } catch (error) {
+    if (String(error?.message || '').includes('UNIQUE constraint failed: users.email')) {
+      return reject(res, 409, 'Аккаунт с таким email уже существует.');
+    }
+    throw error;
+  } finally {
+    input.password = '';
+  }
+});
+
+app.post('/api/v1/auth/login', (req, res) => {
+  const address = req.ip || 'unknown';
+  const limitKey = `user-login:${address}`;
+  if (!allowOperation(limitKey, 12, 15 * 60 * 1000)) return reject(res, 429, 'Слишком много попыток входа. Подождите 15 минут.');
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (req.body && typeof req.body === 'object') delete req.body.password;
+  if (email.length > 254 || password.length > 200) return reject(res, 401, 'Неверная почта или пароль.');
+  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  let valid = false;
+  if (user?.password_salt && user.password_hash) {
+    const expected = Buffer.from(user.password_hash, 'hex');
+    const actual = Buffer.from(passwordHash(password, user.password_salt), 'hex');
+    valid = expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+  } else {
+    passwordHash(password || 'invalid-login', crypto.createHash('sha256').update(email).digest('hex').slice(0, 32));
+  }
+  if (!valid || user.state !== 'active') return reject(res, 401, 'Неверная почта или пароль.');
+  db.prepare('DELETE FROM user_sessions WHERE user_id = ? AND revoked_at IS NOT NULL').run(user.id);
+  const tokens = createUserSession(user.id);
+  return res.json({ user: publicUser(user), ...tokens });
+});
+
+app.post('/api/v1/auth/refresh', (req, res) => {
+  const refreshToken = req.body?.refresh_token;
+  if (typeof refreshToken !== 'string' || !/^[A-Za-z0-9_-]{32,}$/.test(refreshToken)) {
+    return reject(res, 401, 'Сеанс завершён. Войдите снова.');
+  }
+  const refreshHash = tokenDigest(refreshToken);
+  const session = db.prepare(`SELECT user_sessions.*, users.* FROM user_sessions
+    JOIN users ON users.id = user_sessions.user_id
+    WHERE user_sessions.refresh_token_hash = ? AND user_sessions.revoked_at IS NULL`).get(refreshHash);
+  if (!session || session.refresh_expires_at <= Date.now() || session.state !== 'active') {
+    return reject(res, 401, 'Сеанс завершён. Войдите снова.');
+  }
+  const accessToken = crypto.randomBytes(32).toString('base64url');
+  const nextRefreshToken = crypto.randomBytes(48).toString('base64url');
+  const accessExpiresAt = Date.now() + userAccessDurationMs;
+  const refreshExpiresAt = Date.now() + userRefreshDurationMs;
+  const updated = db.prepare(`UPDATE user_sessions SET access_token_hash = ?, refresh_token_hash = ?,
+    access_expires_at = ?, refresh_expires_at = ?, created_at = ?
+    WHERE refresh_token_hash = ? AND revoked_at IS NULL`).run(
+    tokenDigest(accessToken), tokenDigest(nextRefreshToken), accessExpiresAt, refreshExpiresAt, nowIso(), refreshHash,
+  );
+  if (updated.changes !== 1) return reject(res, 401, 'Сеанс уже обновлён. Войдите снова.');
+  return res.json({
+    user: publicUser(session), access_token: accessToken,
+    refresh_token: nextRefreshToken, expires_at: accessExpiresAt,
+  });
+});
+
+app.post('/api/v1/auth/logout', (req, res) => {
+  const refreshToken = req.body?.refresh_token;
+  if (typeof refreshToken === 'string' && /^[A-Za-z0-9_-]{32,}$/.test(refreshToken)) {
+    db.prepare('UPDATE user_sessions SET revoked_at = ? WHERE refresh_token_hash = ? AND revoked_at IS NULL')
+      .run(nowIso(), tokenDigest(refreshToken));
+  }
+  return res.json({ success: true });
+});
+
+app.get('/api/v1/user/profile', requireUser, (req, res) => res.json({ user: req.user }));
+
+app.patch('/api/v1/user/profile', requireUser, (req, res) => {
+  const current = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  let name = current.name;
+  let phone = current.phone;
+  let avatarUrl = current.avatar_url;
+  try {
+    if (Object.hasOwn(req.body || {}, 'name')) name = cleanText(req.body.name, 'Имя', 80);
+    if (Object.hasOwn(req.body || {}, 'phone')) phone = req.body.phone == null || req.body.phone === '' ? null : cleanText(req.body.phone, 'Телефон', 32);
+    if (Object.hasOwn(req.body || {}, 'avatar_url')) {
+      avatarUrl = req.body.avatar_url == null || req.body.avatar_url === '' ? null : cleanText(req.body.avatar_url, 'Ссылка на аватар', 1000);
+      if (avatarUrl && !/^https:\/\//i.test(avatarUrl)) throw new Error('Ссылка на аватар должна начинаться с https://.');
+    }
+  } catch (error) { return reject(res, 400, error.message); }
+  db.prepare('UPDATE users SET name = ?, phone = ?, avatar_url = ?, updated_at = ? WHERE id = ?')
+    .run(name, phone, avatarUrl, nowIso(), current.id);
+  return res.json({ user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(current.id)) });
+});
 
 app.post('/api/admin/login', (req, res) => {
   const address = req.ip || 'unknown';
@@ -829,7 +1033,8 @@ app.delete('/api/admin/servers/:id', requireAdmin, (req, res) => {
 });
 
 app.get('/api/admin/users', requireAdmin, (_req, res) => {
-  const rows = db.prepare('SELECT * FROM users ORDER BY created_at DESC').all().map(mapUser);
+  const rows = db.prepare(`SELECT id, name, email, plan, devices, state, created_at, updated_at
+    FROM users ORDER BY created_at DESC`).all().map(mapUser);
   res.json({ data: rows });
 });
 

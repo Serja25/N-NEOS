@@ -248,6 +248,9 @@ function render() {
   document.querySelector('#servers-empty').classList.toggle('visible', state.servers.length === 0);
   document.querySelector('#users-table').innerHTML = state.users.map(userRow).join('');
   document.querySelector('#users-empty').classList.toggle('visible', state.users.length === 0);
+  document.querySelector('#users-empty').textContent = liveMode
+    ? 'Аккаунтов пока нет. Они появятся после регистрации в приложении НЕОСЬ; VPN-профили смотрите в устройствах сервера.'
+    : 'В демо-режиме показаны примеры. Для реального списка подключите API и зарегистрируйте аккаунт в НЕОСЬ.';
   document.querySelector('#plan-grid').innerHTML = state.plans.map((plan) => `<article class="plan-card ${plan.featured ? 'featured' : ''}">
     ${plan.featured ? '<span class="plan-badge">РЕКОМЕНДУЕМЫЙ</span>' : ''}<span class="plan-label">${escapeHtml(plan.name)}</span>
     <div class="plan-price">${escapeHtml(plan.price)}<small> ${escapeHtml(plan.period)}</small></div>
