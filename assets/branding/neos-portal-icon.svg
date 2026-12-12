@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <radialGradient id="backgroundGlow" cx="0" cy="0" r="1" gradientTransform="translate(512 478) rotate(90) scale(520)">
+      <stop stop-color="#171020"/>
+      <stop offset=".48" stop-color="#0B0B12"/>
+      <stop offset="1" stop-color="#05060A"/>
+    </radialGradient>
+    <radialGradient id="purpleAura" cx="0" cy="0" r="1" gradientTransform="translate(512 512) rotate(90) scale(340)">
+      <stop stop-color="#A64BFF" stop-opacity=".32"/>
+      <stop offset=".5" stop-color="#702DCE" stop-opacity=".13"/>
+      <stop offset="1" stop-color="#702DCE" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blueAura" cx="0" cy="0" r="1" gradientTransform="translate(512 512) rotate(90) scale(210)">
+      <stop stop-color="#54DFFF" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#54DFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="orbitPurple" x1="276" y1="378" x2="768" y2="660" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E7BCFF"/>
+      <stop offset=".42" stop-color="#B45CFF"/>
+      <stop offset="1" stop-color="#6728C5"/>
+    </linearGradient>
+    <linearGradient id="orbitSilver" x1="360" y1="264" x2="683" y2="745" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E1E7F1" stop-opacity=".92"/>
+      <stop offset=".48" stop-color="#9CA8BA" stop-opacity=".68"/>
+      <stop offset="1" stop-color="#778397" stop-opacity=".52"/>
+    </linearGradient>
+    <linearGradient id="axisBlue" x1="512" y1="308" x2="512" y2="716" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#D7F9FF" stop-opacity=".84"/>
+      <stop offset=".45" stop-color="#70DFFF" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#70DFFF" stop-opacity=".3"/>
+    </linearGradient>
+    <radialGradient id="core" cx="0" cy="0" r="1" gradientTransform="translate(512 512) rotate(90) scale(74)">
+      <stop stop-color="#FFF5FF"/>
+      <stop offset=".2" stop-color="#E4BDFF"/>
+      <stop offset=".54" stop-color="#B45CFF"/>
+      <stop offset="1" stop-color="#6924C4"/>
+    </radialGradient>
+    <filter id="softGlow" x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="17" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="coreGlow" x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="28" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <pattern id="microGrid" width="64" height="64" patternUnits="userSpaceOnUse">
+      <path d="M64 0H0V64" stroke="#BBC5D8" stroke-opacity=".035" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#backgroundGlow)"/>
+  <rect width="1024" height="1024" fill="url(#microGrid)"/>
+  <circle cx="512" cy="512" r="360" fill="url(#purpleAura)"/>
+  <circle cx="512" cy="512" r="228" fill="url(#blueAura)"/>
+
+  <circle cx="512" cy="512" r="337" stroke="#A9B4C8" stroke-opacity=".17" stroke-width="3"/>
+  <circle cx="512" cy="512" r="292" stroke="#A64BFF" stroke-opacity=".21" stroke-width="2"/>
+
+  <ellipse cx="512" cy="512" rx="273" ry="139" transform="rotate(-34 512 512)" stroke="#A64BFF" stroke-opacity=".5" stroke-width="30" filter="url(#softGlow)"/>
+  <ellipse cx="512" cy="512" rx="273" ry="139" transform="rotate(-34 512 512)" stroke="url(#orbitPurple)" stroke-width="13"/>
+
+  <ellipse cx="512" cy="512" rx="197" ry="298" transform="rotate(40 512 512)" stroke="url(#orbitSilver)" stroke-width="7"/>
+
+  <path d="M512 302V722" stroke="#50DFFF" stroke-opacity=".18" stroke-width="17" filter="url(#softGlow)"/>
+  <path d="M512 302V722" stroke="url(#axisBlue)" stroke-width="4"/>
+  <path d="M491 350H533M496 674H528" stroke="#D8E2F0" stroke-opacity=".75" stroke-width="5" stroke-linecap="round"/>
+
+  <circle cx="512" cy="512" r="86" fill="#A64BFF" fill-opacity=".2" filter="url(#coreGlow)"/>
+  <circle cx="512" cy="512" r="61" fill="#090A10" stroke="url(#axisBlue)" stroke-width="8"/>
+  <circle cx="512" cy="512" r="42" fill="url(#core)" filter="url(#coreGlow)"/>
+  <circle cx="512" cy="512" r="11" fill="#FFFFFF"/>
+
+  <circle cx="717" cy="363" r="10" fill="#71E2FF" filter="url(#softGlow)"/>
+  <circle cx="328" cy="657" r="7" fill="#C47AFF"/>
+  <circle cx="704" cy="681" r="5" fill="#C1C9D8" fill-opacity=".65"/>
+  <circle cx="351" cy="348" r="4" fill="#71E2FF" fill-opacity=".7"/>
+
+  <path d="M512 167V195M512 829V857M167 512H195M829 512H857" stroke="#B6C0D2" stroke-opacity=".28" stroke-width="4" stroke-linecap="round"/>
+</svg>
