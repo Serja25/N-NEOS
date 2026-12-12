@@ -310,7 +310,7 @@ class VPNService {
   static VPNServer _serverFromProfile(String profile) {
     String valueFor(String key) {
       final expression = RegExp(
-        '^\\s*${RegExp.escape(key)}\\s*=\\s*(.*?)\\s*$',
+        '^\\s*' + RegExp.escape(key) + r'\s*=\s*(.*?)\s*$',
         caseSensitive: false,
         multiLine: true,
       );
