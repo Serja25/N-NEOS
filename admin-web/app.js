@@ -213,7 +213,19 @@ function userRow(user) {
   const initials = user.name.split(/\s+/).slice(0, 2).map((part) => part[0] || '').join('').toUpperCase();
   const created = user.created || (user.created_at ? new Date(user.created_at).toLocaleDateString('ru-RU') : '—');
   const qrProfiles = Number(user.qr_profiles) || 0;
-  return `<tr><td><span class="user-name"><span class="user-avatar">${escapeHtml(initials)}</span>${escapeHtml(user.name)}</span></td><td class="table-muted">${escapeHtml(user.email)}${qrProfiles ? `<small class="server-id qr-user-mark">QR-профилей: ${qrProfiles}</small>` : ''}</td><td>${escapeHtml(user.plan)}</td><td class="table-muted">${escapeHtml(user.devices)} / 5</td><td>${statusPill(user.state)}</td><td class="table-muted">${escapeHtml(created)}</td></tr>`;
+  const connectionLabels = {
+    recent: 'Недавняя активность',
+    previous: 'Подключался раньше',
+    never: 'Ещё не подключался',
+    no_device: 'Нет активного профиля',
+    unknown: 'Нет данных',
+  };
+  const lastActivity = user.last_handshake_at && Number.isFinite(Date.parse(user.last_handshake_at))
+    ? new Date(user.last_handshake_at).toLocaleString('ru-RU')
+    : '';
+  const connectionState = user.connection_state || 'no_device';
+  const connectionClass = connectionState === 'recent' ? 'recent' : connectionState === 'previous' ? 'previous' : 'quiet';
+  return `<tr><td><span class="user-name"><span class="user-avatar">${escapeHtml(initials)}</span>${escapeHtml(user.name)}</span></td><td class="table-muted">${escapeHtml(user.email)}${qrProfiles ? `<small class="server-id qr-user-mark">QR-профилей: ${qrProfiles}</small>` : ''}</td><td>${escapeHtml(user.plan)}</td><td class="table-muted">${escapeHtml(user.devices)} / 5</td><td>${statusPill(user.state)}</td><td><span class="vpn-user-state ${connectionClass}">${escapeHtml(connectionLabels[connectionState] || connectionLabels.unknown)}</span>${lastActivity ? `<small class="server-id">Последний handshake: ${escapeHtml(lastActivity)}</small>` : ''}</td><td class="table-muted">${escapeHtml(created)}</td></tr>`;
 }
 
 function render() {

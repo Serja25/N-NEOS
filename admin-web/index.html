@@ -10,6 +10,8 @@
       .peer-status-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:0 10px;margin:12px 0 0!important;padding:12px!important;border:1px solid #2b2e39;border-radius:6px;background:#0d0f14}
       .peer-status-form label{margin:0 0 9px!important}.peer-status-form .dialog-note{grid-column:1/-1;margin:0}.peer-status-form .secondary-button{margin-bottom:9px}
       .peer-owner{color:#b6a2c9!important;overflow-wrap:anywhere}.peer-connection{color:#858b99!important}.peer-connection.is-connected{color:#74d7aa!important}
+      .vpn-user-state{display:inline-flex;align-items:center;padding:4px 7px;border:1px solid #30333d;border-radius:20px;color:#a6aab5;font-size:8px;white-space:nowrap}
+      .vpn-user-state.recent{border-color:#28463b;background:#101914;color:#9be0bc}.vpn-user-state.previous{border-color:#473b2c;background:#17140f;color:#d9bd8f}.vpn-user-state.quiet{color:#858b99}
       .device-row-actions{display:flex;align-items:center;gap:9px;flex:0 0 auto}.device-row-actions .text-action{padding:3px 0}.qr-user-mark{color:#b58be0!important}.dialog-note+.dialog-note{margin-top:10px}
       @media(max-width:520px){.peer-status-form{grid-template-columns:1fr}.peer-status-form .secondary-button{justify-self:start;margin:0 0 9px}.peer-status-form .dialog-note{grid-column:auto}.device-row-actions{align-items:flex-end;flex-direction:column;gap:5px}}
     </style>
@@ -80,9 +82,9 @@
           </section>
 
           <section class="page" id="page-users">
-            <div class="page-heading"><div><div class="eyebrow">УЧЁТНЫЕ ЗАПИСИ</div><h1>Пользователи<span class="heading-mark">.</span></h1><p>Список пользователей и состояние доступа.</p></div><div class="lock-label"><span>◈</span> Управление доступом</div></div>
+            <div class="page-heading"><div><div class="eyebrow">УЧЁТНЫЕ ЗАПИСИ</div><h1>Пользователи<span class="heading-mark">.</span></h1><p>Состояние аккаунта и последнее подключение VPN. Обновите handshake в устройствах сервера.</p></div><div class="lock-label"><span>◈</span> Управление доступом</div></div>
             <div class="toolbar"><div class="search-box"><span>⌕</span><input id="user-search" type="search" placeholder="Поиск по имени или почте" /></div><div class="filter-label">Всего <b id="users-total">0</b></div></div>
-            <article class="panel table-panel"><div class="table-scroll"><table><thead><tr><th>ПОЛЬЗОВАТЕЛЬ</th><th>ЭЛЕКТРОННАЯ ПОЧТА</th><th>ПОДПИСКА</th><th>УСТРОЙСТВА</th><th>СОСТОЯНИЕ</th><th>СОЗДАН</th></tr></thead><tbody id="users-table"></tbody></table><div class="empty-table" id="users-empty">Пользователей пока нет. Подключите backend для загрузки аккаунтов.</div></div></article>
+            <article class="panel table-panel"><div class="table-scroll"><table><thead><tr><th>ПОЛЬЗОВАТЕЛЬ</th><th>ЭЛЕКТРОННАЯ ПОЧТА</th><th>ПОДПИСКА</th><th>УСТРОЙСТВА</th><th>АККАУНТ</th><th>ПОДКЛЮЧЕНИЕ VPN</th><th>СОЗДАН</th></tr></thead><tbody id="users-table"></tbody></table><div class="empty-table" id="users-empty">Пользователей пока нет. Подключите backend для загрузки аккаунтов.</div></div></article>
           </section>
 
           <section class="page" id="page-plans">

@@ -606,7 +606,18 @@ function mapServer(row) {
 }
 
 function mapUser(row) {
-  return { ...row, devices: Number(row.devices), qr_profiles: Number(row.qr_profiles || 0) };
+  const activeDevices = Number(row.active_devices ?? row.devices);
+  let connectionState = 'no_device';
+  if (activeDevices > 0) {
+    connectionState = row.last_handshake_at ? peerConnectionState(row.last_handshake_at) : 'never';
+  }
+  return {
+    ...row,
+    devices: Number(row.devices),
+    active_devices: activeDevices,
+    qr_profiles: Number(row.qr_profiles || 0),
+    connection_state: connectionState,
+  };
 }
 
 function publicUser(row) {
@@ -1214,7 +1225,9 @@ app.delete('/api/admin/servers/:id', requireAdmin, (req, res) => {
 
 app.get('/api/admin/users', requireAdmin, (_req, res) => {
   const rows = db.prepare(`SELECT users.id, users.name, users.email, users.plan, users.devices, users.state, users.created_at, users.updated_at,
-      (SELECT COUNT(*) FROM wireguard_peers WHERE wireguard_peers.user_id = users.id AND wireguard_peers.source = 'qr') AS qr_profiles
+      (SELECT COUNT(*) FROM wireguard_peers WHERE wireguard_peers.user_id = users.id AND wireguard_peers.source = 'qr') AS qr_profiles,
+      (SELECT COUNT(*) FROM wireguard_peers WHERE wireguard_peers.user_id = users.id AND wireguard_peers.status = 'active') AS active_devices,
+      (SELECT MAX(last_handshake_at) FROM wireguard_peers WHERE wireguard_peers.user_id = users.id AND wireguard_peers.status = 'active') AS last_handshake_at
     FROM users ORDER BY users.created_at DESC`).all().map(mapUser);
   res.json({ data: rows });
 });
