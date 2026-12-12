@@ -67,6 +67,9 @@ let liveOverview = null;
 let wireguardStatus = null;
 let sshFingerprint = null;
 let editingServerId = null;
+let activeDeviceServer = null;
+let revokingPeer = null;
+let generatedProfile = null;
 
 async function apiRequest(path, { method = 'GET', body } = {}) {
   if (!apiOrigin || !apiToken) throw new Error('Сначала войдите в API.');
@@ -200,7 +203,7 @@ function serverRow(server, overview = false) {
     <td>${statusPill(server.provisioned_at ? 'configured' : server.status)}</td>
     <td><span class="load-cell"><span class="load-bar"><i style="width:${load}%"></i></span>${load}%</span></td>
     <td class="table-muted">${server.ping == null ? '—' : `${escapeHtml(server.ping)} мс`}</td>
-    ${overview ? '' : '<td><div class="server-actions"><button class="icon-button edit-server" data-id="' + escapeHtml(server.id) + '" title="Редактировать сервер" aria-label="Редактировать сервер">✎</button><button class="icon-button remove-server" data-id="' + escapeHtml(server.id) + '" title="Удалить запись" aria-label="Удалить запись">×</button></div></td>'}
+    ${overview ? '' : '<td><div class="server-actions">' + (liveMode && server.provisioned_at ? '<button class="icon-button manage-devices" data-id="' + escapeHtml(server.id) + '" title="Устройства и профили" aria-label="Устройства и профили">⌁</button>' : '') + '<button class="icon-button edit-server" data-id="' + escapeHtml(server.id) + '" title="Редактировать сервер" aria-label="Редактировать сервер">✎</button><button class="icon-button remove-server" data-id="' + escapeHtml(server.id) + '" title="Удалить запись" aria-label="Удалить запись">×</button></div></td>'}
   </tr>`;
 }
 
@@ -496,6 +499,18 @@ document.querySelector('#logout-button').addEventListener('click', async () => {
 });
 
 document.querySelector('#servers-table').addEventListener('click', async (event) => {
+  const devicesButton = event.target.closest('.manage-devices');
+  if (devicesButton) {
+    activeDeviceServer = state.servers.find((item) => item.id === devicesButton.dataset.id) || null;
+    if (!activeDeviceServer) return;
+    document.querySelector('#device-server-title').textContent = `Устройства · ${activeDeviceServer.name}`;
+    document.querySelector('#device-form').reset();
+    document.querySelector('#device-manager-view').hidden = false;
+    document.querySelector('#device-profile-view').hidden = true;
+    document.querySelector('#device-manager-dialog').showModal();
+    try { await refreshDeviceList(); } catch (error) { showToast(error.message || 'Не удалось загрузить устройства.'); }
+    return;
+  }
   const editButton = event.target.closest('.edit-server');
   if (editButton) {
     const server = state.servers.find((item) => item.id === editButton.dataset.id);
@@ -531,6 +546,116 @@ document.querySelector('#servers-table').addEventListener('click', async (event)
     save();
     showToast('Локальная демонстрационная запись удалена.');
   }
+});
+
+async function refreshDeviceList() {
+  if (!liveMode || !activeDeviceServer) return;
+  const peers = await apiRequest(`/admin/servers/${encodeURIComponent(activeDeviceServer.id)}/peers`);
+  const list = document.querySelector('#device-list');
+  list.innerHTML = peers.length ? peers.map((peer) => `<div class="device-row"><div><strong>${escapeHtml(peer.name)}</strong><small>${escapeHtml(peer.address)} · ${peer.status === 'active' ? 'активно' : 'отозвано'}</small></div>${peer.status === 'active' ? `<button class="text-action revoke-device" type="button" data-id="${escapeHtml(peer.id)}">Отозвать</button>` : '<span class="device-revoked">ОТОЗВАНО</span>'}</div>`).join('') : '<div class="device-empty">Профилей пока нет. Создайте первое устройство выше.</div>';
+}
+
+document.querySelector('#device-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!activeDeviceServer) return;
+  const form = event.currentTarget;
+  const submit = form.querySelector('[type="submit"]');
+  const body = { name: form.elements.name.value.trim(), password: form.elements.password.value };
+  submit.disabled = true;
+  try {
+    const result = await apiRequest(`/admin/servers/${encodeURIComponent(activeDeviceServer.id)}/peers`, { method: 'POST', body });
+    generatedProfile = { name: result.peer.name, config: result.config };
+    document.querySelector('#profile-device-title').textContent = result.peer.name;
+    document.querySelector('#profile-qr').src = result.qrDataUrl;
+    document.querySelector('#profile-config').value = result.config;
+    document.querySelector('#device-manager-view').hidden = true;
+    document.querySelector('#device-profile-view').hidden = false;
+    loadLiveData().catch(() => {});
+  } catch (error) {
+    showToast(error.message || 'Не удалось создать профиль устройства.');
+  } finally {
+    form.elements.password.value = '';
+    submit.disabled = false;
+  }
+});
+
+document.querySelector('#refresh-devices').addEventListener('click', async () => {
+  try { await refreshDeviceList(); } catch (error) { showToast(error.message || 'Не удалось обновить список устройств.'); }
+});
+
+document.querySelector('#device-list').addEventListener('click', (event) => {
+  const button = event.target.closest('.revoke-device');
+  if (!button || !activeDeviceServer) return;
+  revokingPeer = { id: button.dataset.id, serverId: activeDeviceServer.id };
+  const row = button.closest('.device-row');
+  document.querySelector('#revoke-device-name').textContent = `Устройство «${row?.querySelector('strong')?.textContent || 'без названия'}» будет отключено.`;
+  document.querySelector('#revoke-device-form').reset();
+  document.querySelector('#revoke-device-dialog').showModal();
+});
+
+document.querySelector('#revoke-device-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!revokingPeer) return;
+  const form = event.currentTarget;
+  const button = form.querySelector('[type="submit"]');
+  const body = { password: form.elements.password.value };
+  button.disabled = true;
+  try {
+    await apiRequest(`/admin/servers/${encodeURIComponent(revokingPeer.serverId)}/peers/${encodeURIComponent(revokingPeer.id)}`, { method: 'DELETE', body });
+    document.querySelector('#revoke-device-dialog').close();
+    await refreshDeviceList();
+    await loadLiveData();
+    showToast('Доступ устройства отозван.');
+  } catch (error) {
+    showToast(error.message || 'Не удалось отозвать устройство.');
+  } finally {
+    form.elements.password.value = '';
+    button.disabled = false;
+  }
+});
+
+document.querySelector('#copy-profile').addEventListener('click', async () => {
+  if (!generatedProfile) return;
+  try {
+    await navigator.clipboard.writeText(generatedProfile.config);
+    showToast('Конфигурация скопирована. Сохраните её в безопасном месте.');
+  } catch (_) {
+    showToast('Браузер запретил копирование. Скачайте файл .conf.');
+  }
+});
+
+document.querySelector('#download-profile').addEventListener('click', () => {
+  if (!generatedProfile) return;
+  const blob = new Blob([generatedProfile.config], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${generatedProfile.name.replace(/[^\p{L}\p{N}._-]+/gu, '_')}.conf`;
+  link.click();
+  URL.revokeObjectURL(url);
+  showToast('Профиль скачан. Храните файл как пароль.');
+});
+
+function closeDeviceManager() {
+  const dialog = document.querySelector('#device-manager-dialog');
+  if (dialog.open) dialog.close();
+}
+
+document.querySelector('#close-device-manager').addEventListener('click', closeDeviceManager);
+document.querySelector('#close-profile-view').addEventListener('click', closeDeviceManager);
+document.querySelector('#device-manager-dialog').addEventListener('close', () => {
+  generatedProfile = null;
+  document.querySelector('#profile-qr').removeAttribute('src');
+  document.querySelector('#profile-config').value = '';
+  document.querySelector('#device-form').reset();
+  activeDeviceServer = null;
+});
+
+document.querySelector('#close-revoke-device').addEventListener('click', () => document.querySelector('#revoke-device-dialog').close());
+document.querySelector('#cancel-revoke-device').addEventListener('click', () => document.querySelector('#revoke-device-dialog').close());
+document.querySelector('#revoke-device-dialog').addEventListener('close', () => {
+  revokingPeer = null;
+  document.querySelector('#revoke-device-form').reset();
 });
 
 document.querySelector('#edit-server-form').addEventListener('submit', async (event) => {
@@ -602,6 +727,7 @@ document.querySelector('#copy-api-contract').addEventListener('click', async () 
     'GET /api/health', 'POST /api/admin/login', 'GET /api/admin/session',
     'POST /api/admin/logout', 'GET /api/admin/overview',
     'GET|POST|PATCH|DELETE /api/admin/servers', 'GET /api/admin/users',
+    'GET|POST /api/admin/servers/:id/peers', 'DELETE /api/admin/servers/:id/peers/:peerId',
     'POST /api/admin/servers/ssh-probe', 'POST /api/admin/servers/provision',
     'GET /api/admin/plans', 'GET /api/admin/subscriptions',
     'GET /api/admin/activity', 'GET /api/admin/wireguard/status',

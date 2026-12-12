@@ -1,3 +1,7 @@
+{
+	default_sni {$ADMIN_HOST}
+}
+
 {$ADMIN_HOST} {
 	tls {
 		issuer acme {

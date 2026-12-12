@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import express from 'express';
+import QRCode from 'qrcode';
 import { Client } from 'ssh2';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -48,6 +49,17 @@ db.exec(`
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS wireguard_peers (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    address TEXT NOT NULL,
+    public_key TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending', 'active', 'revoked')),
+    created_at TEXT NOT NULL,
+    revoked_at TEXT,
+    UNIQUE(server_id, public_key)
+  );
   CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -84,6 +96,7 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 `);
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS wireguard_peers_active_address ON wireguard_peers(server_id, address) WHERE status IN ('pending', 'active')");
 
 const serverColumns = new Set(db.prepare('PRAGMA table_info(servers)').all().map((column) => column.name));
 for (const [column, definition] of Object.entries({
@@ -325,6 +338,101 @@ function provisionWireGuard({ host, sshPort, username, password, fingerprint, wg
   });
 }
 
+function runWireGuardAdminCommand(server, password, script) {
+  return new Promise((resolve, reject) => {
+    const client = new Client();
+    let finished = false;
+    let timeout;
+    const finish = (error, result) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      client.end();
+      if (error) reject(error);
+      else resolve(result);
+    };
+    timeout = setTimeout(() => finish(new Error('SSH-команда управления WireGuard превысила время ожидания.')), 30000);
+    timeout.unref();
+    client.on('error', (error) => { clearTimeout(timeout); finish(error); });
+    client.on('ready', async () => {
+      try {
+        const identity = await runRemoteCommand(client, 'id -u', '', 10000);
+        if (identity.code !== 0 || !/^\s*\d+\s*$/.test(identity.stdout)) throw new Error('Не удалось определить права SSH-пользователя.');
+        let command = 'bash -s';
+        let input = script;
+        if (identity.stdout.trim() !== '0') {
+          const passwordlessSudo = await runRemoteCommand(client, 'sudo -n true', '', 10000);
+          if (passwordlessSudo.code === 0) {
+            command = 'sudo -n bash -s';
+          } else {
+            command = "sudo -S -p '' bash -s";
+            input = `${password}\n${script}`;
+          }
+        }
+        const result = await runRemoteCommand(client, command, input, 25000, password);
+        if (result.code !== 0) {
+          const detail = (result.stderr || result.stdout).trim().slice(-1200);
+          throw new Error(detail || 'Команда управления WireGuard завершилась с ошибкой.');
+        }
+        finish(null, result);
+      } catch (error) {
+        clearTimeout(timeout);
+        finish(error);
+      }
+    });
+    try {
+      client.connect({
+        host: server.ssh_host, port: server.ssh_port || 22, username: server.ssh_user,
+        password, readyTimeout: 15000, keepaliveInterval: 10000, keepaliveCountMax: 3,
+        hostVerifier: (hostKey, callback) => callback(sshFingerprint(hostKey) === server.ssh_fingerprint),
+      });
+    } catch (error) {
+      clearTimeout(timeout);
+      finish(error);
+    }
+  });
+}
+
+function makeWireGuardClientKeys() {
+  const privateBytes = crypto.randomBytes(32);
+  privateBytes[0] &= 248;
+  privateBytes[31] &= 127;
+  privateBytes[31] |= 64;
+  const privateKeyObject = crypto.createPrivateKey({
+    key: Buffer.concat([Buffer.from('302e020100300506032b656e04220420', 'hex'), privateBytes]),
+    format: 'der',
+    type: 'pkcs8',
+  });
+  const publicBytes = crypto.createPublicKey(privateKeyObject).export({ format: 'der', type: 'spki' }).subarray(-32);
+  return { privateKey: privateBytes.toString('base64'), publicKey: publicBytes.toString('base64') };
+}
+
+function parsePeerRequest(body) {
+  const name = cleanText(body.name, 'Имя устройства', 60);
+  const password = body.password;
+  if (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password)) {
+    throw new Error('Введите SSH-пароль сервера. Пароль нужен только для этой операции.');
+  }
+  return { name, password };
+}
+
+function peerAddress(serverId) {
+  const rows = db.prepare("SELECT address FROM wireguard_peers WHERE server_id = ? AND status IN ('pending', 'active')").all(serverId);
+  const used = new Set(rows.map((row) => row.address));
+  for (let host = 2; host <= 254; host += 1) {
+    const address = `10.77.0.${host}`;
+    if (!used.has(address)) return address;
+  }
+  throw new Error('На сервере закончились свободные адреса устройств.');
+}
+
+function safePeerKey(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(value)) {
+    throw new Error('Не удалось проверить публичный ключ устройства.');
+  }
+  return value;
+}
+
 function reject(res, status, message) {
   return res.status(status).json({ error: { message } });
 }
@@ -478,6 +586,145 @@ app.get('/api/admin/servers', requireAdmin, (_req, res) => {
   res.json({ data: rows });
 });
 
+app.get('/api/admin/servers/:id/peers', requireAdmin, (req, res) => {
+  const server = db.prepare('SELECT id FROM servers WHERE id = ?').get(req.params.id);
+  if (!server) return reject(res, 404, 'Сервер не найден.');
+  const rows = db.prepare(`SELECT id, server_id, name, address, status, created_at, revoked_at
+    FROM wireguard_peers WHERE server_id = ? ORDER BY created_at DESC`).all(server.id);
+  return res.json({ data: rows });
+});
+
+app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
+  let input;
+  try { input = parsePeerRequest(req.body || {}); }
+  catch (error) {
+    if (req.body && typeof req.body === 'object') delete req.body.password;
+    return reject(res, 400, error.message);
+  }
+  if (req.body && typeof req.body === 'object') delete req.body.password;
+  const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
+  if (!server) { input.password = ''; return reject(res, 404, 'Сервер не найден.'); }
+  if (!server.provisioned_at || !server.wg_public_key || !server.ssh_fingerprint) {
+    input.password = '';
+    return reject(res, 409, 'Сначала настройте WireGuard на этом VPS через панель.');
+  }
+  if (server.status !== 'online') { input.password = ''; return reject(res, 409, 'Сервер помечен как недоступный. Включите его перед добавлением устройства.'); }
+  const limitKey = `peer:${server.id}:${req.admin.id}`;
+  if (!allowOperation(limitKey, 12, 60 * 60 * 1000)) {
+    input.password = '';
+    return reject(res, 429, 'Слишком много операций с устройствами. Подождите час.');
+  }
+
+  let peerId;
+  try {
+    const observedFingerprint = await probeSshHostKey(server.ssh_host, server.ssh_port || 22);
+    if (observedFingerprint !== server.ssh_fingerprint) throw new Error('SSH-отпечаток изменился. Сверьте его с консолью VPS.');
+    const address = peerAddress(server.id);
+    const { privateKey, publicKey: rawPublicKey } = makeWireGuardClientKeys();
+    const publicKey = safePeerKey(rawPublicKey);
+    const peer = { id: id(), serverId: server.id, name: input.name, address, publicKey, status: 'pending', createdAt: nowIso() };
+    peerId = peer.id;
+    const config = [
+      '[Interface]',
+      `PrivateKey = ${privateKey}`,
+      `Address = ${address}/32`,
+      'DNS = 1.1.1.1',
+      '',
+      '[Peer]',
+      `PublicKey = ${server.wg_public_key}`,
+      `Endpoint = ${server.endpoint}`,
+      'AllowedIPs = 0.0.0.0/0, ::/0',
+      'PersistentKeepalive = 25',
+      '',
+    ].join('\n');
+    const qrDataUrl = await QRCode.toDataURL(config, {
+      errorCorrectionLevel: 'M', margin: 2, width: 360,
+      color: { dark: '#11131a', light: '#ffffff' },
+    });
+    db.prepare(`INSERT INTO wireguard_peers(id, server_id, name, address, public_key, status, created_at)
+      VALUES (?, ?, ?, ?, ?, 'pending', ?)`).run(peer.id, peer.serverId, peer.name, peer.address, peer.publicKey, peer.createdAt);
+
+    const marker = `# NEOS-PEER ${publicKey}`;
+    const script = `set -Eeuo pipefail
+CONFIG=/etc/wireguard/neos0.conf
+IFACE=neos0
+PUBLIC_KEY='${publicKey}'
+ADDRESS='${address}/32'
+MARKER='${marker}'
+test -r "$CONFIG" || { echo 'Файл конфигурации WireGuard не найден.' >&2; exit 31; }
+wg show "$IFACE" >/dev/null 2>&1 || { echo 'Интерфейс neos0 не запущен.' >&2; exit 32; }
+if grep -Fq "$MARKER" "$CONFIG"; then echo 'Такое устройство уже существует на сервере.' >&2; exit 33; fi
+printf '\\n%s\\n[Peer]\\nPublicKey = %s\\nAllowedIPs = %s\\n' "$MARKER" "$PUBLIC_KEY" "$ADDRESS" >> "$CONFIG"
+if ! wg set "$IFACE" peer "$PUBLIC_KEY" allowed-ips "$ADDRESS"; then
+  TEMP_CONFIG="$(mktemp)"
+  awk -v marker="$MARKER" '$0 == marker { skip = 3; next } skip > 0 { skip--; next } { print }' "$CONFIG" > "$TEMP_CONFIG"
+  cat "$TEMP_CONFIG" > "$CONFIG"
+  rm -f "$TEMP_CONFIG"
+  exit 34
+fi
+echo NEOS_PEER_CREATED`;
+    await runWireGuardAdminCommand(server, input.password, script);
+    db.prepare("UPDATE wireguard_peers SET status = 'active' WHERE id = ?").run(peer.id);
+    addActivity('Добавлено устройство WireGuard', `${peer.name} · ${server.name}`);
+    return res.status(201).json({ data: {
+      peer: { id: peer.id, serverId: peer.serverId, name: peer.name, address: peer.address, status: 'active', createdAt: peer.createdAt },
+      config,
+      qrDataUrl,
+      privateKeyDelivery: 'shown_once',
+    } });
+  } catch (error) {
+    if (peerId) db.prepare('DELETE FROM wireguard_peers WHERE id = ? AND status = \'pending\'').run(peerId);
+    console.error('WireGuard peer creation failed:', String(error?.message || error).slice(0, 500));
+    return reject(res, 502, `Не удалось добавить устройство: ${String(error?.message || 'ошибка SSH').slice(0, 1200)}`);
+  } finally {
+    input.password = '';
+  }
+});
+
+app.delete('/api/admin/servers/:id/peers/:peerId', requireAdmin, async (req, res) => {
+  const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
+  if (!server) return reject(res, 404, 'Сервер не найден.');
+  const peer = db.prepare('SELECT * FROM wireguard_peers WHERE id = ? AND server_id = ?').get(req.params.peerId, server.id);
+  if (!peer) return reject(res, 404, 'Устройство не найдено.');
+  if (peer.status === 'revoked') return res.json({ data: { revoked: true } });
+  const password = req.body?.password;
+  if (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password)) {
+    if (req.body && typeof req.body === 'object') delete req.body.password;
+    return reject(res, 400, 'Введите SSH-пароль сервера. Пароль нужен только для этой операции.');
+  }
+  if (req.body && typeof req.body === 'object') delete req.body.password;
+  const limitKey = `peer:${server.id}:${req.admin.id}`;
+  if (!allowOperation(limitKey, 12, 60 * 60 * 1000)) return reject(res, 429, 'Слишком много операций с устройствами. Подождите час.');
+  try {
+    const observedFingerprint = await probeSshHostKey(server.ssh_host, server.ssh_port || 22);
+    if (observedFingerprint !== server.ssh_fingerprint) throw new Error('SSH-отпечаток изменился. Сверьте его с консолью VPS.');
+    const publicKey = safePeerKey(peer.public_key);
+    const marker = `# NEOS-PEER ${publicKey}`;
+    const script = `set -Eeuo pipefail
+CONFIG=/etc/wireguard/neos0.conf
+IFACE=neos0
+PUBLIC_KEY='${publicKey}'
+MARKER='${marker}'
+test -r "$CONFIG" || { echo 'Файл конфигурации WireGuard не найден.' >&2; exit 31; }
+grep -Fq "$MARKER" "$CONFIG" || { echo 'Постоянная запись устройства не найдена в конфигурации.' >&2; exit 35; }
+if wg show "$IFACE" >/dev/null 2>&1; then wg set "$IFACE" peer "$PUBLIC_KEY" remove; fi
+TEMP_CONFIG="$(mktemp)"
+awk -v marker="$MARKER" '$0 == marker { skip = 3; next } skip > 0 { skip--; next } { print }' "$CONFIG" > "$TEMP_CONFIG"
+cat "$TEMP_CONFIG" > "$CONFIG"
+rm -f "$TEMP_CONFIG"
+echo NEOS_PEER_REVOKED`;
+    await runWireGuardAdminCommand(server, password, script);
+    db.prepare("UPDATE wireguard_peers SET status = 'revoked', revoked_at = ? WHERE id = ?").run(nowIso(), peer.id);
+    addActivity('Отозвано устройство WireGuard', `${peer.name} · ${server.name}`);
+    return res.json({ data: { revoked: true } });
+  } catch (error) {
+    console.error('WireGuard peer revocation failed:', String(error?.message || error).slice(0, 500));
+    return reject(res, 502, `Не удалось отозвать устройство: ${String(error?.message || 'ошибка SSH').slice(0, 1200)}`);
+  } finally {
+    if (req.body && typeof req.body === 'object') delete req.body.password;
+  }
+});
+
 app.post('/api/admin/servers/ssh-probe', requireAdmin, async (req, res) => {
   const host = typeof req.body?.host === 'string' ? req.body.host.trim() : '';
   let port;
@@ -574,6 +821,8 @@ app.patch('/api/admin/servers/:id', requireAdmin, (req, res) => {
 app.delete('/api/admin/servers/:id', requireAdmin, (req, res) => {
   const server = db.prepare('SELECT id, name FROM servers WHERE id = ?').get(req.params.id);
   if (!server) return reject(res, 404, 'Сервер не найден.');
+  const activePeers = Number(db.prepare("SELECT COUNT(*) AS count FROM wireguard_peers WHERE server_id = ? AND status IN ('pending', 'active')").get(server.id).count);
+  if (activePeers > 0) return reject(res, 409, 'Сначала отзовите все активные устройства на этом сервере.');
   db.prepare('DELETE FROM servers WHERE id = ?').run(server.id);
   addActivity('Удалён узел из реестра', server.name);
   res.json({ data: { deleted: true } });
@@ -603,11 +852,12 @@ app.get('/api/admin/activity', requireAdmin, (_req, res) => {
 
 app.get('/api/admin/wireguard/status', requireAdmin, (_req, res) => {
   const configured = Number(db.prepare('SELECT COUNT(*) AS count FROM servers WHERE provisioned_at IS NOT NULL').get().count);
+  const activePeers = Number(db.prepare("SELECT COUNT(*) AS count FROM wireguard_peers WHERE status = 'active'").get().count);
   res.json({ data: {
     connected: false,
     configuredServers: configured,
     message: configured
-      ? `WireGuard установлен на ${configured} узле. Удалённая проверка и управление пирами ещё не подключены.`
+      ? `WireGuard установлен на ${configured} узле. Активных устройств: ${activePeers}.`
       : 'Серверов WireGuard пока нет. Добавьте VPS через SSH в разделе «Серверы».',
   } });
 });

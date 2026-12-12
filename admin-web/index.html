@@ -86,12 +86,12 @@
 
           <section class="page" id="page-security">
             <div class="page-heading"><div><div class="eyebrow">ПОЛИТИКИ ДОСТУПА</div><h1>Безопасность<span class="heading-mark">.</span></h1><p>Ключи и сетевые политики должны храниться на сервере.</p></div></div>
-            <div class="security-grid"><article class="panel security-card"><div class="security-icon">⌑</div><div class="eyebrow">АДМИН-ДОСТУП</div><h2 id="security-auth-title">Авторизация не подключена</h2><p id="security-auth-copy">Панель сейчас работает как локальный предпросмотр без входа. Для live-режима требуется backend с HTTPS и авторизацией администратора.</p><span class="status-tag warn" id="security-auth-tag">ТРЕБУЕТСЯ BACKEND</span></article><article class="panel security-card"><div class="security-icon cyan">⌁</div><div class="eyebrow">КЛЮЧИ VPN</div><h2>Без локального хранения</h2><p>Приватный ключ WireGuard остаётся на VPS. SSH-пароль используется только для установки через HTTPS и не записывается в базу.</p><span class="status-tag good-tag">ПАРОЛЬ НЕ СОХРАНЯЕТСЯ</span></article></div>
+            <div class="security-grid"><article class="panel security-card"><div class="security-icon">⌑</div><div class="eyebrow">АДМИН-ДОСТУП</div><h2 id="security-auth-title">Авторизация не подключена</h2><p id="security-auth-copy">Панель сейчас работает как локальный предпросмотр без входа. Для live-режима требуется backend с HTTPS и авторизацией администратора.</p><span class="status-tag warn" id="security-auth-tag">ТРЕБУЕТСЯ BACKEND</span></article><article class="panel security-card"><div class="security-icon cyan">⌁</div><div class="eyebrow">КЛЮЧИ VPN</div><h2>Клиентский ключ выдаётся один раз</h2><p>Приватный ключ сервера хранится только на VPS. Ключ устройства передаётся по HTTPS для QR-кода или файла и не сохраняется в панели. SSH-пароль не записывается.</p><span class="status-tag good-tag">ПАРОЛЬ НЕ СОХРАНЯЕТСЯ</span></article></div>
           </section>
 
           <section class="page" id="page-settings">
             <div class="page-heading"><div><div class="eyebrow">ИНТЕГРАЦИИ</div><h1>Настройки API<span class="heading-mark">.</span></h1><p>Подготовка подключения панели к серверному API.</p></div></div>
-            <article class="panel settings-panel"><div class="settings-title"><div class="settings-mark">↔</div><div><h2>Серверная интеграция</h2><p>Подключение панели к backend НЕОСЬ по этому же защищённому адресу.</p></div><span class="status-tag warn" id="api-status-tag">ДЕМО-РЕЖИМ</span></div><div class="settings-fields"><label>Адрес сайта/API<input id="api-url" type="url" placeholder="https://публичный-ip-vps" autocomplete="url" /></label><label>Состояние<input id="api-state" type="text" value="Демо — API не подключён" disabled /></label></div><div class="settings-footer"><span id="api-help">При открытии панели по HTTPS адрес заполнится автоматически. Нажмите кнопку подключения и войдите с администраторскими данными из настройки сервера.</span><div class="api-actions"><button class="secondary-button" id="clear-api-url" type="button">Отключить API</button><button class="secondary-button" id="save-api-url" type="button">Подключить и войти</button><button class="secondary-button" id="copy-api-contract" type="button">Список API</button></div></div><div class="api-callout"><strong>Текущий этап интеграции:</strong><span>• вход администратора и защищённые API-запросы</span><span>• установка WireGuard на чистый VPS через SSH из панели</span><span>• выдача клиентских профилей и управление VPN-пирами будут следующим этапом</span></div></article>
+            <article class="panel settings-panel"><div class="settings-title"><div class="settings-mark">↔</div><div><h2>Серверная интеграция</h2><p>Подключение панели к backend НЕОСЬ по этому же защищённому адресу.</p></div><span class="status-tag warn" id="api-status-tag">ДЕМО-РЕЖИМ</span></div><div class="settings-fields"><label>Адрес сайта/API<input id="api-url" type="url" placeholder="https://публичный-ip-vps" autocomplete="url" /></label><label>Состояние<input id="api-state" type="text" value="Демо — API не подключён" disabled /></label></div><div class="settings-footer"><span id="api-help">При открытии панели по HTTPS адрес заполнится автоматически. Нажмите кнопку подключения и войдите с администраторскими данными из настройки сервера.</span><div class="api-actions"><button class="secondary-button" id="clear-api-url" type="button">Отключить API</button><button class="secondary-button" id="save-api-url" type="button">Подключить и войти</button><button class="secondary-button" id="copy-api-contract" type="button">Список API</button></div></div><div class="api-callout"><strong>Подключено:</strong><span>• вход администратора и защищённые API-запросы</span><span>• установка WireGuard на VPS через SSH</span><span>• создание профилей устройств, QR-коды и отзыв доступа</span><span>• приложение НЕОСЬ пока требует подключения нативных туннельных модулей iOS и Android</span></div></article>
           </section>
 
           <footer class="footer"><span>НЕОСЬ <i>·</i> ДОСТУП К ИНОМУ УРОВНЮ</span><span>КОНТУР УПРАВЛЕНИЯ / ПРЕДПРОСМОТР</span></footer>
@@ -130,6 +130,35 @@
         <label>Пинг, мс<input name="ping" type="number" min="0" max="60000" placeholder="Не задан" /></label>
         <p class="dialog-note" id="edit-server-note"></p>
         <div class="dialog-actions"><button class="secondary-button" id="cancel-edit-server" type="button">Отмена</button><button class="primary-button" type="submit">Сохранить</button></div>
+      </form>
+    </dialog>
+    <dialog id="device-manager-dialog" class="dialog device-dialog">
+      <div class="device-dialog-content" id="device-manager-view">
+        <div class="dialog-top"><div><div class="eyebrow">УПРАВЛЕНИЕ ДОСТУПОМ</div><h2 id="device-server-title">Устройства сервера</h2></div><button class="close-button" id="close-device-manager" type="button" aria-label="Закрыть">×</button></div>
+        <form id="device-form">
+          <label>Название устройства<input name="name" required maxlength="60" placeholder="Например: iPhone Сергея" /></label>
+          <label>SSH-пароль VPS<input name="password" type="password" required maxlength="200" autocomplete="new-password" /></label>
+          <p class="dialog-note">Пароль нужен только для настройки VPS через SSH и сразу удаляется. Приватный ключ устройства не сохраняется в панели; его нужно скачать или отсканировать сейчас.</p>
+          <div class="dialog-actions"><button class="primary-button" type="submit">Создать профиль</button></div>
+        </form>
+        <div class="device-list-head"><div class="eyebrow">УСТРОЙСТВА</div><button class="secondary-button" id="refresh-devices" type="button">Обновить</button></div>
+        <div class="device-list" id="device-list"></div>
+      </div>
+      <div class="device-profile-view" id="device-profile-view" hidden>
+        <div class="dialog-top"><div><div class="eyebrow">ПРОФИЛЬ СОЗДАН</div><h2 id="profile-device-title">Настройка устройства</h2></div><button class="close-button" id="close-profile-view" type="button" aria-label="Закрыть профиль">×</button></div>
+        <p class="dialog-note profile-warning">Секретный ключ показан один раз. Отсканируйте QR-код WireGuard на телефоне или скачайте файл конфигурации и сохраните его в безопасном месте.</p>
+        <img class="profile-qr" id="profile-qr" alt="QR-код конфигурации WireGuard" />
+        <textarea id="profile-config" class="profile-config" readonly spellcheck="false" aria-label="Конфигурация WireGuard"></textarea>
+        <div class="dialog-actions"><button class="secondary-button" id="copy-profile" type="button">Копировать конфигурацию</button><button class="primary-button" id="download-profile" type="button">Скачать .conf</button></div>
+      </div>
+    </dialog>
+    <dialog id="revoke-device-dialog" class="dialog">
+      <form id="revoke-device-form">
+        <div class="dialog-top"><div><div class="eyebrow">ОТЗЫВ ДОСТУПА</div><h2>Отключить устройство</h2></div><button class="close-button" id="close-revoke-device" type="button" aria-label="Закрыть">×</button></div>
+        <p id="revoke-device-name" class="dialog-note"></p>
+        <label>SSH-пароль VPS<input name="password" type="password" required maxlength="200" autocomplete="new-password" /></label>
+        <p class="dialog-note">Туннель этого устройства будет немедленно отключён на VPS. Его конфигурация перестанет работать.</p>
+        <div class="dialog-actions"><button class="secondary-button" id="cancel-revoke-device" type="button">Отмена</button><button class="primary-button danger-button" type="submit">Отозвать доступ</button></div>
       </form>
     </dialog>
     <dialog id="admin-login-dialog" class="dialog login-dialog">
