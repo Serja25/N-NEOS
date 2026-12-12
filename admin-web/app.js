@@ -523,6 +523,7 @@ document.querySelector('#servers-table').addEventListener('click', async (event)
     if (!activeDeviceServer) return;
     document.querySelector('#device-server-title').textContent = `Устройства · ${activeDeviceServer.name}`;
     document.querySelector('#device-form').reset();
+    updateDeviceTypeCopy();
     document.querySelector('#peer-status-form').reset();
     document.querySelector('#device-manager-view').hidden = false;
     document.querySelector('#device-profile-view').hidden = true;
@@ -567,6 +568,16 @@ document.querySelector('#servers-table').addEventListener('click', async (event)
   }
 });
 
+function updateDeviceTypeCopy() {
+  const form = document.querySelector('#device-form');
+  const isRouter = form.elements.deviceType.value === 'router';
+  document.querySelector('#device-type-note').textContent = isRouter
+    ? 'Укажите владельца и email аккаунта НЕОСЬ. Нужен Keenetic с поддержкой WireGuard (KeeneticOS 3.3+) и установленным компонентом WireGuard. После создания скачайте .conf и загрузите его в веб-интерфейсе: Другие подключения → WireGuard → Импорт из файла. Затем включите соединение. Профиль передаёт IPv4; IPv6-трафик через этот VPS не идёт. Приватный ключ показывается один раз.'
+    : 'Укажите того, кому выдаёте QR-профиль. Если аккаунта с таким email ещё нет, он появится в списке пользователей как «Ожидает регистрации». При регистрации в НЕОСЬ нужно использовать этот же email. SSH-пароль нужен только для этой операции; приватный ключ показывается один раз.';
+}
+
+document.querySelector('#device-form').elements.deviceType.addEventListener('change', updateDeviceTypeCopy);
+
 async function refreshDeviceList() {
   if (!liveMode || !activeDeviceServer) return;
   const peers = await apiRequest(`/admin/servers/${encodeURIComponent(activeDeviceServer.id)}/peers`);
@@ -584,7 +595,8 @@ async function refreshDeviceList() {
     const revokeAction = peer.status === 'active'
       ? `<button class="text-action revoke-device" type="button" data-id="${escapeHtml(peer.id)}">Отозвать</button>`
       : '<span class="device-revoked">ОТОЗВАНО</span>';
-    return `<div class="device-row"><div><strong>${escapeHtml(peer.name)}</strong><small>${escapeHtml(peer.address)} · ${peer.source === 'qr' ? 'QR-профиль' : 'профиль'} · ${peer.status === 'active' ? 'активен' : 'отозван'}</small><small class="peer-owner">${escapeHtml(ownerLine)}</small><small class="peer-connection ${peer.connection_state === 'recent' ? 'is-connected' : ''}">${escapeHtml(stateLabel[peer.connection_state] || stateLabel.unknown)}${escapeHtml(handshakeTime)}</small></div><div class="device-row-actions">${ownerAction}${revokeAction}</div></div>`;
+    const profileKind = peer.device_type === 'router' ? 'Keenetic · WireGuard' : peer.source === 'qr' ? 'QR-профиль' : 'профиль';
+    return `<div class="device-row"><div><strong>${escapeHtml(peer.name)}</strong><small>${escapeHtml(peer.address)} · ${profileKind} · ${peer.status === 'active' ? 'активен' : 'отозван'}</small><small class="peer-owner">${escapeHtml(ownerLine)}</small><small class="peer-connection ${peer.connection_state === 'recent' ? 'is-connected' : ''}">${escapeHtml(stateLabel[peer.connection_state] || stateLabel.unknown)}${escapeHtml(handshakeTime)}</small></div><div class="device-row-actions">${ownerAction}${revokeAction}</div></div>`;
   }).join('') : '<div class="device-empty">Профилей пока нет. Создайте первое устройство выше.</div>';
 }
 
@@ -595,6 +607,7 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
   const submit = form.querySelector('[type="submit"]');
   const body = {
     name: form.elements.name.value.trim(),
+    deviceType: form.elements.deviceType.value,
     ownerName: form.elements.ownerName.value.trim(),
     ownerEmail: form.elements.ownerEmail.value.trim(),
     password: form.elements.password.value,
@@ -602,9 +615,18 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
   submit.disabled = true;
   try {
     const result = await apiRequest(`/admin/servers/${encodeURIComponent(activeDeviceServer.id)}/peers`, { method: 'POST', body });
+    const isRouter = result.peer.deviceType === 'router';
     generatedProfile = { name: result.peer.name, config: result.config };
     document.querySelector('#profile-device-title').textContent = result.peer.name;
-    document.querySelector('#profile-qr').src = result.qrDataUrl;
+    const profileQr = document.querySelector('#profile-qr');
+    profileQr.hidden = isRouter;
+    profileQr.style.display = isRouter ? 'none' : 'block';
+    if (isRouter) profileQr.removeAttribute('src');
+    else profileQr.src = result.qrDataUrl;
+    document.querySelector('#profile-instructions').textContent = isRouter
+      ? 'Профиль Keenetic готов. Скачайте .conf. В веб-интерфейсе роутера откройте «Другие подключения» → «WireGuard» → «Импорт из файла», выберите этот файл и включите соединение. Чтобы устройства домашней сети шли через VPN, назначьте им политику выхода через это WireGuard-подключение. Этот профиль передаёт IPv4; IPv6 через него не маршрутизируется.'
+      : 'Секретный ключ показан один раз. Отсканируйте QR-код WireGuard на телефоне или скачайте файл конфигурации и сохраните его в безопасном месте.';
+    document.querySelector('#download-profile').textContent = isRouter ? 'Скачать .conf для Keenetic' : 'Скачать .conf';
     document.querySelector('#profile-config').value = result.config;
     document.querySelector('#device-manager-view').hidden = true;
     document.querySelector('#device-profile-view').hidden = false;
@@ -736,6 +758,10 @@ document.querySelector('#close-profile-view').addEventListener('click', closeDev
 document.querySelector('#device-manager-dialog').addEventListener('close', () => {
   generatedProfile = null;
   document.querySelector('#profile-qr').removeAttribute('src');
+  document.querySelector('#profile-qr').hidden = false;
+  document.querySelector('#profile-qr').style.display = '';
+  document.querySelector('#profile-instructions').textContent = 'Секретный ключ показан один раз. Отсканируйте QR-код WireGuard на телефоне или скачайте файл конфигурации и сохраните его в безопасном месте.';
+  document.querySelector('#download-profile').textContent = 'Скачать .conf';
   document.querySelector('#profile-config').value = '';
   document.querySelector('#device-form').reset();
   document.querySelector('#peer-status-form').reset();

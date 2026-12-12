@@ -145,10 +145,11 @@
       <div class="device-dialog-content" id="device-manager-view">
         <div class="dialog-top"><div><div class="eyebrow">УПРАВЛЕНИЕ ДОСТУПОМ</div><h2 id="device-server-title">Устройства сервера</h2></div><button class="close-button" id="close-device-manager" type="button" aria-label="Закрыть">×</button></div>
         <form id="device-form">
+          <label>Тип подключения<select name="deviceType"><option value="mobile">Телефон или планшет</option><option value="router">Роутер Keenetic — WireGuard</option></select></label>
           <label>Название устройства<input name="name" required maxlength="60" placeholder="Например: iPhone Сергея" /></label>
           <div class="form-row"><label>Имя владельца<input name="ownerName" required maxlength="80" placeholder="Например: Сергей Иванов" /></label><label>Email владельца<input name="ownerEmail" type="email" required maxlength="254" placeholder="sergey@example.com" /></label></div>
           <label>SSH-пароль VPS<input name="password" type="password" required maxlength="200" autocomplete="new-password" /></label>
-          <p class="dialog-note">Укажите того, кому выдаёте QR-профиль. Если аккаунта с таким email ещё нет, он появится в списке пользователей как «Ожидает регистрации». При регистрации в НЕОСЬ нужно использовать этот же email. SSH-пароль нужен только для этой операции; приватный ключ показывается один раз.</p>
+          <p class="dialog-note" id="device-type-note">Укажите того, кому выдаёте профиль. Если аккаунта с таким email ещё нет, он появится в списке пользователей как «Ожидает регистрации». SSH-пароль нужен только для этой операции; приватный ключ показывается один раз.</p>
           <div class="dialog-actions"><button class="primary-button" type="submit">Создать профиль</button></div>
         </form>
         <form id="peer-status-form" class="peer-status-form">
@@ -161,7 +162,7 @@
       </div>
       <div class="device-profile-view" id="device-profile-view" hidden>
         <div class="dialog-top"><div><div class="eyebrow">ПРОФИЛЬ СОЗДАН</div><h2 id="profile-device-title">Настройка устройства</h2></div><button class="close-button" id="close-profile-view" type="button" aria-label="Закрыть профиль">×</button></div>
-        <p class="dialog-note profile-warning">Секретный ключ показан один раз. Отсканируйте QR-код WireGuard на телефоне или скачайте файл конфигурации и сохраните его в безопасном месте.</p>
+        <p class="dialog-note profile-warning" id="profile-instructions">Секретный ключ показан один раз. Отсканируйте QR-код WireGuard на телефоне или скачайте файл конфигурации и сохраните его в безопасном месте.</p>
         <img class="profile-qr" id="profile-qr" alt="QR-код конфигурации WireGuard" />
         <textarea id="profile-config" class="profile-config" readonly spellcheck="false" aria-label="Конфигурация WireGuard"></textarea>
         <div class="dialog-actions"><button class="secondary-button" id="copy-profile" type="button">Копировать конфигурацию</button><button class="primary-button" id="download-profile" type="button">Скачать .conf</button></div>

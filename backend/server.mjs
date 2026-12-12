@@ -53,6 +53,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
+    device_type TEXT NOT NULL DEFAULT 'mobile' CHECK(device_type IN ('mobile', 'router')),
     address TEXT NOT NULL,
     public_key TEXT NOT NULL,
     status TEXT NOT NULL CHECK(status IN ('pending', 'active', 'revoked')),
@@ -136,6 +137,7 @@ for (const [column, definition] of Object.entries({
 const peerColumns = new Set(db.prepare('PRAGMA table_info(wireguard_peers)').all().map((column) => column.name));
 for (const [column, definition] of Object.entries({
   user_id: 'TEXT REFERENCES users(id) ON DELETE SET NULL', source: "TEXT NOT NULL DEFAULT 'qr'",
+  device_type: "TEXT NOT NULL DEFAULT 'mobile' CHECK(device_type IN ('mobile', 'router'))",
   last_handshake_at: 'TEXT', bytes_received: 'INTEGER NOT NULL DEFAULT 0', bytes_sent: 'INTEGER NOT NULL DEFAULT 0',
 })) {
   if (!peerColumns.has(column)) db.exec(`ALTER TABLE wireguard_peers ADD COLUMN ${column} ${definition}`);
@@ -450,12 +452,14 @@ function makeWireGuardClientKeys() {
 
 function parsePeerRequest(body) {
   const name = cleanText(body.name, 'Имя устройства', 60);
+  const deviceType = body.deviceType == null ? 'mobile' : String(body.deviceType).trim();
+  if (!['mobile', 'router'].includes(deviceType)) throw new Error('Выберите телефон или роутер.');
   const { ownerName, ownerEmail } = parsePeerOwner(body);
   const password = body.password;
   if (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password)) {
     throw new Error('Введите SSH-пароль сервера. Пароль нужен только для этой операции.');
   }
-  return { name, ownerName, ownerEmail, password };
+  return { name, deviceType, ownerName, ownerEmail, password };
 }
 
 function parsePeerOwner(body) {
@@ -894,7 +898,7 @@ app.get('/api/admin/servers/:id/peers', requireAdmin, (req, res) => {
   const server = db.prepare('SELECT id FROM servers WHERE id = ?').get(req.params.id);
   if (!server) return reject(res, 404, 'Сервер не найден.');
   const rows = db.prepare(`SELECT wireguard_peers.id, wireguard_peers.server_id, wireguard_peers.name,
-      wireguard_peers.address, wireguard_peers.status, wireguard_peers.source,
+      wireguard_peers.device_type, wireguard_peers.address, wireguard_peers.status, wireguard_peers.source,
       wireguard_peers.created_at, wireguard_peers.revoked_at, wireguard_peers.last_handshake_at,
       wireguard_peers.bytes_received, wireguard_peers.bytes_sent,
       users.name AS user_name, users.email AS user_email, users.state AS user_state
@@ -961,7 +965,7 @@ app.post('/api/admin/servers/:id/peers/status', requireAdmin, async (req, res) =
       }
     })();
     const peers = db.prepare(`SELECT wireguard_peers.id, wireguard_peers.server_id, wireguard_peers.name,
-        wireguard_peers.address, wireguard_peers.status, wireguard_peers.source,
+        wireguard_peers.device_type, wireguard_peers.address, wireguard_peers.status, wireguard_peers.source,
         wireguard_peers.created_at, wireguard_peers.revoked_at, wireguard_peers.last_handshake_at,
         wireguard_peers.bytes_received, wireguard_peers.bytes_sent,
         users.name AS user_name, users.email AS user_email, users.state AS user_state
@@ -1008,7 +1012,8 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
     const address = peerAddress(server.id);
     const { privateKey, publicKey: rawPublicKey } = makeWireGuardClientKeys();
     const publicKey = safePeerKey(rawPublicKey);
-    const peer = { id: id(), serverId: server.id, name: input.name, address, publicKey, status: 'pending', createdAt: nowIso() };
+    const source = input.deviceType === 'router' ? 'router' : 'qr';
+    const peer = { id: id(), serverId: server.id, name: input.name, deviceType: input.deviceType, address, publicKey, status: 'pending', createdAt: nowIso() };
     peerId = peer.id;
     const config = [
       '[Interface]',
@@ -1019,16 +1024,18 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
       '[Peer]',
       `PublicKey = ${server.wg_public_key}`,
       `Endpoint = ${server.endpoint}`,
-      'AllowedIPs = 0.0.0.0/0, ::/0',
+      input.deviceType === 'router' ? 'AllowedIPs = 0.0.0.0/0' : 'AllowedIPs = 0.0.0.0/0, ::/0',
       'PersistentKeepalive = 25',
       '',
     ].join('\n');
-    const qrDataUrl = await QRCode.toDataURL(config, {
-      errorCorrectionLevel: 'M', margin: 2, width: 360,
-      color: { dark: '#11131a', light: '#ffffff' },
-    });
-    db.prepare(`INSERT INTO wireguard_peers(id, server_id, name, address, public_key, status, created_at, user_id, source)
-      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, 'qr')`).run(peer.id, peer.serverId, peer.name, peer.address, peer.publicKey, peer.createdAt, owner.id);
+    const qrDataUrl = input.deviceType === 'mobile'
+      ? await QRCode.toDataURL(config, {
+          errorCorrectionLevel: 'M', margin: 2, width: 360,
+          color: { dark: '#11131a', light: '#ffffff' },
+        })
+      : null;
+    db.prepare(`INSERT INTO wireguard_peers(id, server_id, name, device_type, address, public_key, status, created_at, user_id, source)
+      VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`).run(peer.id, peer.serverId, peer.name, peer.deviceType, peer.address, peer.publicKey, peer.createdAt, owner.id, source);
 
     const marker = `# NEOS-PEER ${publicKey}`;
     const script = `set -Eeuo pipefail
@@ -1056,9 +1063,9 @@ echo NEOS_PEER_CREATED`;
       db.prepare('UPDATE users SET devices = ?, updated_at = ? WHERE id = ?').run(activeDevices, nowIso(), owner.id);
     });
     activatePeer();
-    addActivity('Добавлено QR-устройство WireGuard', `${peer.name} · ${owner.email} · ${server.name}`);
+    addActivity(peer.deviceType === 'router' ? 'Добавлен роутер Keenetic (WireGuard)' : 'Добавлено QR-устройство WireGuard', `${peer.name} · ${owner.email} · ${server.name}`);
     return res.status(201).json({ data: {
-      peer: { id: peer.id, serverId: peer.serverId, name: peer.name, address: peer.address, status: 'active', source: 'qr', createdAt: peer.createdAt, userName: owner.name, userEmail: owner.email, userState: owner.state },
+      peer: { id: peer.id, serverId: peer.serverId, name: peer.name, deviceType: peer.deviceType, address: peer.address, status: 'active', source, createdAt: peer.createdAt, userName: owner.name, userEmail: owner.email, userState: owner.state },
       config,
       qrDataUrl,
       privateKeyDelivery: 'shown_once',
