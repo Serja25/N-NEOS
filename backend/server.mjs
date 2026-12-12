@@ -58,6 +58,11 @@ db.exec(`
     status TEXT NOT NULL CHECK(status IN ('pending', 'active', 'revoked')),
     created_at TEXT NOT NULL,
     revoked_at TEXT,
+    user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    source TEXT NOT NULL DEFAULT 'qr',
+    last_handshake_at TEXT,
+    bytes_received INTEGER NOT NULL DEFAULT 0,
+    bytes_sent INTEGER NOT NULL DEFAULT 0,
     UNIQUE(server_id, public_key)
   );
   CREATE TABLE IF NOT EXISTS users (
@@ -127,6 +132,13 @@ for (const [column, definition] of Object.entries({
   email_verified: 'INTEGER NOT NULL DEFAULT 0', phone_verified: 'INTEGER NOT NULL DEFAULT 0',
 })) {
   if (!userColumns.has(column)) db.exec(`ALTER TABLE users ADD COLUMN ${column} ${definition}`);
+}
+const peerColumns = new Set(db.prepare('PRAGMA table_info(wireguard_peers)').all().map((column) => column.name));
+for (const [column, definition] of Object.entries({
+  user_id: 'TEXT REFERENCES users(id) ON DELETE SET NULL', source: "TEXT NOT NULL DEFAULT 'qr'",
+  last_handshake_at: 'TEXT', bytes_received: 'INTEGER NOT NULL DEFAULT 0', bytes_sent: 'INTEGER NOT NULL DEFAULT 0',
+})) {
+  if (!peerColumns.has(column)) db.exec(`ALTER TABLE wireguard_peers ADD COLUMN ${column} ${definition}`);
 }
 
 const nowIso = () => new Date().toISOString();
@@ -438,11 +450,81 @@ function makeWireGuardClientKeys() {
 
 function parsePeerRequest(body) {
   const name = cleanText(body.name, 'Имя устройства', 60);
+  const { ownerName, ownerEmail } = parsePeerOwner(body);
   const password = body.password;
   if (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password)) {
     throw new Error('Введите SSH-пароль сервера. Пароль нужен только для этой операции.');
   }
-  return { name, password };
+  return { name, ownerName, ownerEmail, password };
+}
+
+function parsePeerOwner(body) {
+  const ownerName = cleanText(body.ownerName, 'Имя пользователя', 80);
+  const ownerEmail = typeof body.ownerEmail === 'string' ? body.ownerEmail.trim().toLowerCase() : '';
+  if (ownerEmail.length > 254 || !/^\S+@\S+\.\S+$/.test(ownerEmail)) throw new Error('Укажите корректный email владельца профиля.');
+  return { ownerName, ownerEmail };
+}
+
+function resolvePeerOwner(name, email) {
+  const existing = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  if (existing) {
+    if (existing.state === 'disabled') throw new Error('Этот аккаунт отключён. Выберите другой email.');
+    if (existing.state === 'pending' && !existing.password_hash) {
+      db.prepare('UPDATE users SET name = ?, updated_at = ? WHERE id = ?').run(name, nowIso(), existing.id);
+      return { user: db.prepare('SELECT * FROM users WHERE id = ?').get(existing.id), created: false };
+    }
+    return { user: existing, created: false };
+  }
+  const userId = id();
+  const timestamp = nowIso();
+  db.prepare(`INSERT INTO users(id, name, email, plan, devices, state, created_at, updated_at, email_verified, phone_verified)
+    VALUES (?, ?, ?, '—', 0, 'pending', ?, ?, 0, 0)`).run(userId, name, email, timestamp, timestamp);
+  return { user: db.prepare('SELECT * FROM users WHERE id = ?').get(userId), created: true };
+}
+
+function peerConnectionState(lastHandshakeAt) {
+  if (!lastHandshakeAt) return 'never';
+  const ageMs = Date.now() - Date.parse(lastHandshakeAt);
+  if (!Number.isFinite(ageMs) || ageMs < 0) return 'unknown';
+  return ageMs <= 180000 ? 'recent' : 'previous';
+}
+
+function mapPeer(row) {
+  return {
+    ...row,
+    bytes_received: Number(row.bytes_received || 0),
+    bytes_sent: Number(row.bytes_sent || 0),
+    connection_state: row.status === 'revoked' ? 'revoked' : peerConnectionState(row.last_handshake_at),
+  };
+}
+
+function recalculateUserDevices(userId) {
+  if (!userId) return;
+  const activeDevices = Number(db.prepare("SELECT COUNT(*) AS count FROM wireguard_peers WHERE user_id = ? AND status = 'active'").get(userId).count);
+  db.prepare('UPDATE users SET devices = ?, updated_at = ? WHERE id = ?').run(activeDevices, nowIso(), userId);
+}
+
+function readWireGuardPeerStatus(output) {
+  const handshakeMarker = 'NEOS_HANDSHAKES';
+  const transferMarker = 'NEOS_TRANSFERS';
+  const handshakeStart = output.indexOf(handshakeMarker);
+  const transferStart = output.indexOf(transferMarker);
+  if (handshakeStart < 0 || transferStart < 0 || transferStart <= handshakeStart) {
+    throw new Error('VPS вернул неполные данные о соединениях WireGuard.');
+  }
+  const handshakes = new Map();
+  const transfers = new Map();
+  for (const line of output.slice(handshakeStart + handshakeMarker.length, transferStart).split(/\r?\n/)) {
+    const [key, timestamp] = line.trim().split(/\s+/);
+    if (!key || !/^\d+$/.test(timestamp || '')) continue;
+    handshakes.set(safePeerKey(key), Number(timestamp));
+  }
+  for (const line of output.slice(transferStart + transferMarker.length).split(/\r?\n/)) {
+    const [key, received, sent] = line.trim().split(/\s+/);
+    if (!key || !/^\d+$/.test(received || '') || !/^\d+$/.test(sent || '')) continue;
+    transfers.set(safePeerKey(key), { received: Number(received), sent: Number(sent) });
+  }
+  return { handshakes, transfers };
 }
 
 function peerAddress(serverId) {
@@ -524,7 +606,7 @@ function mapServer(row) {
 }
 
 function mapUser(row) {
-  return { ...row, devices: Number(row.devices) };
+  return { ...row, devices: Number(row.devices), qr_profiles: Number(row.qr_profiles || 0) };
 }
 
 function publicUser(row) {
@@ -619,20 +701,27 @@ app.post('/api/v1/auth/register', (req, res) => {
     return reject(res, 400, error.message);
   }
   if (req.body && typeof req.body === 'object') delete req.body.password;
-  if (db.prepare('SELECT id FROM users WHERE email = ?').get(input.email)) {
+  const existingUser = db.prepare('SELECT id, state, password_hash FROM users WHERE email = ?').get(input.email);
+  if (existingUser && !(existingUser.state === 'pending' && !existingUser.password_hash)) {
     input.password = '';
     return reject(res, 409, 'Аккаунт с таким email уже существует.');
   }
-  const userId = id();
+  const userId = existingUser?.id || id();
   const timestamp = nowIso();
   const salt = crypto.randomBytes(16).toString('hex');
   const passwordDigest = passwordHash(input.password, salt);
   try {
-    db.prepare(`INSERT INTO users(
-      id, name, email, plan, devices, state, created_at, updated_at, phone, password_salt, password_hash,
-      email_verified, phone_verified
-    ) VALUES (?, ?, ?, '—', 0, 'active', ?, ?, ?, ?, ?, 0, 0)`)
-      .run(userId, input.name, input.email, timestamp, timestamp, input.phone, salt, passwordDigest);
+    if (existingUser) {
+      db.prepare(`UPDATE users SET name = ?, state = 'active', updated_at = ?, phone = ?, password_salt = ?, password_hash = ?
+        WHERE id = ? AND state = 'pending' AND password_hash IS NULL`)
+        .run(input.name, timestamp, input.phone, salt, passwordDigest, userId);
+    } else {
+      db.prepare(`INSERT INTO users(
+        id, name, email, plan, devices, state, created_at, updated_at, phone, password_salt, password_hash,
+        email_verified, phone_verified
+      ) VALUES (?, ?, ?, '—', 0, 'active', ?, ?, ?, ?, ?, 0, 0)`)
+        .run(userId, input.name, input.email, timestamp, timestamp, input.phone, salt, passwordDigest);
+    }
     const tokens = createUserSession(userId);
     const user = publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(userId));
     addActivity('Создан аккаунт пользователя', `${user.name} · ${user.email}`);
@@ -793,9 +882,87 @@ app.get('/api/admin/servers', requireAdmin, (_req, res) => {
 app.get('/api/admin/servers/:id/peers', requireAdmin, (req, res) => {
   const server = db.prepare('SELECT id FROM servers WHERE id = ?').get(req.params.id);
   if (!server) return reject(res, 404, 'Сервер не найден.');
-  const rows = db.prepare(`SELECT id, server_id, name, address, status, created_at, revoked_at
-    FROM wireguard_peers WHERE server_id = ? ORDER BY created_at DESC`).all(server.id);
+  const rows = db.prepare(`SELECT wireguard_peers.id, wireguard_peers.server_id, wireguard_peers.name,
+      wireguard_peers.address, wireguard_peers.status, wireguard_peers.source,
+      wireguard_peers.created_at, wireguard_peers.revoked_at, wireguard_peers.last_handshake_at,
+      wireguard_peers.bytes_received, wireguard_peers.bytes_sent,
+      users.name AS user_name, users.email AS user_email, users.state AS user_state
+    FROM wireguard_peers LEFT JOIN users ON users.id = wireguard_peers.user_id
+    WHERE wireguard_peers.server_id = ? ORDER BY wireguard_peers.created_at DESC`).all(server.id).map(mapPeer);
   return res.json({ data: rows });
+});
+
+app.patch('/api/admin/servers/:id/peers/:peerId/owner', requireAdmin, (req, res) => {
+  const server = db.prepare('SELECT id, name FROM servers WHERE id = ?').get(req.params.id);
+  if (!server) return reject(res, 404, 'Сервер не найден.');
+  const peer = db.prepare('SELECT * FROM wireguard_peers WHERE id = ? AND server_id = ?').get(req.params.peerId, server.id);
+  if (!peer) return reject(res, 404, 'Устройство не найдено.');
+  let ownerInput;
+  try { ownerInput = parsePeerOwner(req.body || {}); }
+  catch (error) { return reject(res, 400, error.message); }
+  let ownerResult;
+  try {
+    ownerResult = resolvePeerOwner(ownerInput.ownerName, ownerInput.ownerEmail);
+    const previousOwnerId = peer.user_id;
+    db.transaction(() => {
+      db.prepare('UPDATE wireguard_peers SET user_id = ? WHERE id = ?').run(ownerResult.user.id, peer.id);
+      if (previousOwnerId && previousOwnerId !== ownerResult.user.id) recalculateUserDevices(previousOwnerId);
+      recalculateUserDevices(ownerResult.user.id);
+    })();
+    addActivity('Привязан QR-профиль к пользователю', `${peer.name} · ${ownerResult.user.email} · ${server.name}`);
+    return res.json({ data: { peerId: peer.id, userId: ownerResult.user.id, userName: ownerResult.user.name, userEmail: ownerResult.user.email, userState: ownerResult.user.state } });
+  } catch (error) {
+    if (ownerResult?.created) {
+      db.prepare("DELETE FROM users WHERE id = ? AND state = 'pending' AND password_hash IS NULL AND NOT EXISTS (SELECT 1 FROM wireguard_peers WHERE user_id = users.id)").run(ownerResult.user.id);
+    }
+    return reject(res, 400, error.message || 'Не удалось назначить владельца профиля.');
+  }
+});
+
+app.post('/api/admin/servers/:id/peers/status', requireAdmin, async (req, res) => {
+  const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
+  if (!server) return reject(res, 404, 'Сервер не найден.');
+  let password = req.body?.password;
+  if (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password)) {
+    if (req.body && typeof req.body === 'object') delete req.body.password;
+    return reject(res, 400, 'Введите SSH-пароль VPS для проверки текущих подключений.');
+  }
+  if (req.body && typeof req.body === 'object') delete req.body.password;
+  if (!server.provisioned_at || !server.ssh_fingerprint) return reject(res, 409, 'WireGuard ещё не настроен на этом VPS.');
+  const limitKey = `peer-status:${server.id}:${req.admin.id}`;
+  if (!allowOperation(limitKey, 30, 60 * 60 * 1000)) return reject(res, 429, 'Слишком много проверок подключений. Подождите час.');
+  try {
+    const observedFingerprint = await probeSshHostKey(server.ssh_host, server.ssh_port || 22);
+    if (observedFingerprint !== server.ssh_fingerprint) throw new Error('SSH-отпечаток изменился. Сверьте его с консолью VPS.');
+    const iface = server.wg_interface || 'neos0';
+    if (!/^[A-Za-z0-9_.-]{1,15}$/.test(iface)) throw new Error('В настройках VPS указан некорректный интерфейс WireGuard.');
+    const script = `set -Eeuo pipefail\nIFACE='${iface}'\nwg show "$IFACE" >/dev/null 2>&1 || { echo 'Интерфейс WireGuard не запущен.' >&2; exit 32; }\nprintf 'NEOS_HANDSHAKES\\n'\nwg show "$IFACE" latest-handshakes\nprintf 'NEOS_TRANSFERS\\n'\nwg show "$IFACE" transfer`;
+    const output = await runWireGuardAdminCommand(server, password, script);
+    const status = readWireGuardPeerStatus(output.stdout);
+    const rows = db.prepare("SELECT id, public_key FROM wireguard_peers WHERE server_id = ? AND status = 'active'").all(server.id);
+    const updateStatus = db.prepare('UPDATE wireguard_peers SET last_handshake_at = ?, bytes_received = ?, bytes_sent = ? WHERE id = ?');
+    db.transaction(() => {
+      for (const peer of rows) {
+        const timestamp = status.handshakes.get(peer.public_key);
+        const transfer = status.transfers.get(peer.public_key);
+        const lastHandshakeAt = timestamp && timestamp > 0 ? new Date(timestamp * 1000).toISOString() : null;
+        updateStatus.run(lastHandshakeAt, transfer?.received || 0, transfer?.sent || 0, peer.id);
+      }
+    })();
+    const peers = db.prepare(`SELECT wireguard_peers.id, wireguard_peers.server_id, wireguard_peers.name,
+        wireguard_peers.address, wireguard_peers.status, wireguard_peers.source,
+        wireguard_peers.created_at, wireguard_peers.revoked_at, wireguard_peers.last_handshake_at,
+        wireguard_peers.bytes_received, wireguard_peers.bytes_sent,
+        users.name AS user_name, users.email AS user_email, users.state AS user_state
+      FROM wireguard_peers LEFT JOIN users ON users.id = wireguard_peers.user_id
+      WHERE wireguard_peers.server_id = ? ORDER BY wireguard_peers.created_at DESC`).all(server.id).map(mapPeer);
+    return res.json({ data: peers });
+  } catch (error) {
+    console.error('WireGuard peer status check failed:', String(error?.message || error).slice(0, 500));
+    return reject(res, 502, `Не удалось проверить подключения: ${String(error?.message || 'ошибка SSH').slice(0, 1200)}`);
+  } finally {
+    password = '';
+  }
 });
 
 app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
@@ -820,9 +987,13 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
   }
 
   let peerId;
+  let createdOwnerId;
   try {
     const observedFingerprint = await probeSshHostKey(server.ssh_host, server.ssh_port || 22);
     if (observedFingerprint !== server.ssh_fingerprint) throw new Error('SSH-отпечаток изменился. Сверьте его с консолью VPS.');
+    const ownerResult = resolvePeerOwner(input.ownerName, input.ownerEmail);
+    const owner = ownerResult.user;
+    if (ownerResult.created) createdOwnerId = owner.id;
     const address = peerAddress(server.id);
     const { privateKey, publicKey: rawPublicKey } = makeWireGuardClientKeys();
     const publicKey = safePeerKey(rawPublicKey);
@@ -845,8 +1016,8 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
       errorCorrectionLevel: 'M', margin: 2, width: 360,
       color: { dark: '#11131a', light: '#ffffff' },
     });
-    db.prepare(`INSERT INTO wireguard_peers(id, server_id, name, address, public_key, status, created_at)
-      VALUES (?, ?, ?, ?, ?, 'pending', ?)`).run(peer.id, peer.serverId, peer.name, peer.address, peer.publicKey, peer.createdAt);
+    db.prepare(`INSERT INTO wireguard_peers(id, server_id, name, address, public_key, status, created_at, user_id, source)
+      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, 'qr')`).run(peer.id, peer.serverId, peer.name, peer.address, peer.publicKey, peer.createdAt, owner.id);
 
     const marker = `# NEOS-PEER ${publicKey}`;
     const script = `set -Eeuo pipefail
@@ -868,16 +1039,22 @@ if ! wg set "$IFACE" peer "$PUBLIC_KEY" allowed-ips "$ADDRESS"; then
 fi
 echo NEOS_PEER_CREATED`;
     await runWireGuardAdminCommand(server, input.password, script);
-    db.prepare("UPDATE wireguard_peers SET status = 'active' WHERE id = ?").run(peer.id);
-    addActivity('Добавлено устройство WireGuard', `${peer.name} · ${server.name}`);
+    const activatePeer = db.transaction(() => {
+      db.prepare("UPDATE wireguard_peers SET status = 'active' WHERE id = ?").run(peer.id);
+      const activeDevices = Number(db.prepare("SELECT COUNT(*) AS count FROM wireguard_peers WHERE user_id = ? AND status = 'active'").get(owner.id).count);
+      db.prepare('UPDATE users SET devices = ?, updated_at = ? WHERE id = ?').run(activeDevices, nowIso(), owner.id);
+    });
+    activatePeer();
+    addActivity('Добавлено QR-устройство WireGuard', `${peer.name} · ${owner.email} · ${server.name}`);
     return res.status(201).json({ data: {
-      peer: { id: peer.id, serverId: peer.serverId, name: peer.name, address: peer.address, status: 'active', createdAt: peer.createdAt },
+      peer: { id: peer.id, serverId: peer.serverId, name: peer.name, address: peer.address, status: 'active', source: 'qr', createdAt: peer.createdAt, userName: owner.name, userEmail: owner.email, userState: owner.state },
       config,
       qrDataUrl,
       privateKeyDelivery: 'shown_once',
     } });
   } catch (error) {
     if (peerId) db.prepare('DELETE FROM wireguard_peers WHERE id = ? AND status = \'pending\'').run(peerId);
+    if (createdOwnerId) db.prepare("DELETE FROM users WHERE id = ? AND state = 'pending' AND password_hash IS NULL AND NOT EXISTS (SELECT 1 FROM wireguard_peers WHERE user_id = users.id)").run(createdOwnerId);
     console.error('WireGuard peer creation failed:', String(error?.message || error).slice(0, 500));
     return reject(res, 502, `Не удалось добавить устройство: ${String(error?.message || 'ошибка SSH').slice(0, 1200)}`);
   } finally {
@@ -918,7 +1095,10 @@ cat "$TEMP_CONFIG" > "$CONFIG"
 rm -f "$TEMP_CONFIG"
 echo NEOS_PEER_REVOKED`;
     await runWireGuardAdminCommand(server, password, script);
-    db.prepare("UPDATE wireguard_peers SET status = 'revoked', revoked_at = ? WHERE id = ?").run(nowIso(), peer.id);
+    db.transaction(() => {
+      db.prepare("UPDATE wireguard_peers SET status = 'revoked', revoked_at = ? WHERE id = ?").run(nowIso(), peer.id);
+      recalculateUserDevices(peer.user_id);
+    })();
     addActivity('Отозвано устройство WireGuard', `${peer.name} · ${server.name}`);
     return res.json({ data: { revoked: true } });
   } catch (error) {
@@ -1033,8 +1213,9 @@ app.delete('/api/admin/servers/:id', requireAdmin, (req, res) => {
 });
 
 app.get('/api/admin/users', requireAdmin, (_req, res) => {
-  const rows = db.prepare(`SELECT id, name, email, plan, devices, state, created_at, updated_at
-    FROM users ORDER BY created_at DESC`).all().map(mapUser);
+  const rows = db.prepare(`SELECT users.id, users.name, users.email, users.plan, users.devices, users.state, users.created_at, users.updated_at,
+      (SELECT COUNT(*) FROM wireguard_peers WHERE wireguard_peers.user_id = users.id AND wireguard_peers.source = 'qr') AS qr_profiles
+    FROM users ORDER BY users.created_at DESC`).all().map(mapUser);
   res.json({ data: rows });
 });
 

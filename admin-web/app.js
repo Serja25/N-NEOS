@@ -69,6 +69,8 @@ let sshFingerprint = null;
 let editingServerId = null;
 let activeDeviceServer = null;
 let revokingPeer = null;
+let assigningPeerOwner = null;
+let listedPeers = [];
 let generatedProfile = null;
 
 async function apiRequest(path, { method = 'GET', body } = {}) {
@@ -190,7 +192,7 @@ function escapeHtml(value = '') {
 
 function statusPill(status) {
   const online = status === 'online' || status === 'active' || status === 'configured';
-  const label = status === 'configured' ? 'Настроен' : status === 'online' ? 'В сети' : status === 'active' ? 'Активен' : status === 'pending' ? 'Ожидает' : status === 'maintenance' ? 'Обслуживание' : status === 'disabled' ? 'Отключён' : status === 'offline' ? 'Не в сети' : 'Отключён';
+  const label = status === 'configured' ? 'Настроен' : status === 'online' ? 'В сети' : status === 'active' ? 'Активен' : status === 'pending' ? 'Ожидает регистрации' : status === 'maintenance' ? 'Обслуживание' : status === 'disabled' ? 'Отключён' : status === 'offline' ? 'Не в сети' : 'Отключён';
   return `<span class="state-pill ${online ? '' : 'offline'}"><i class="status-dot ${online ? 'good' : ''}"></i>${label}</span>`;
 }
 
@@ -210,7 +212,8 @@ function serverRow(server, overview = false) {
 function userRow(user) {
   const initials = user.name.split(/\s+/).slice(0, 2).map((part) => part[0] || '').join('').toUpperCase();
   const created = user.created || (user.created_at ? new Date(user.created_at).toLocaleDateString('ru-RU') : '—');
-  return `<tr><td><span class="user-name"><span class="user-avatar">${escapeHtml(initials)}</span>${escapeHtml(user.name)}</span></td><td class="table-muted">${escapeHtml(user.email)}</td><td>${escapeHtml(user.plan)}</td><td class="table-muted">${escapeHtml(user.devices)} / 5</td><td>${statusPill(user.state)}</td><td class="table-muted">${escapeHtml(created)}</td></tr>`;
+  const qrProfiles = Number(user.qr_profiles) || 0;
+  return `<tr><td><span class="user-name"><span class="user-avatar">${escapeHtml(initials)}</span>${escapeHtml(user.name)}</span></td><td class="table-muted">${escapeHtml(user.email)}${qrProfiles ? `<small class="server-id qr-user-mark">QR-профилей: ${qrProfiles}</small>` : ''}</td><td>${escapeHtml(user.plan)}</td><td class="table-muted">${escapeHtml(user.devices)} / 5</td><td>${statusPill(user.state)}</td><td class="table-muted">${escapeHtml(created)}</td></tr>`;
 }
 
 function render() {
@@ -249,7 +252,7 @@ function render() {
   document.querySelector('#users-table').innerHTML = state.users.map(userRow).join('');
   document.querySelector('#users-empty').classList.toggle('visible', state.users.length === 0);
   document.querySelector('#users-empty').textContent = liveMode
-    ? 'Аккаунтов пока нет. Они появятся после регистрации в приложении НЕОСЬ; VPN-профили смотрите в устройствах сервера.'
+    ? 'Пользователей пока нет. Создайте QR-профиль с именем и email владельца или дождитесь регистрации в НЕОСЬ.'
     : 'В демо-режиме показаны примеры. Для реального списка подключите API и зарегистрируйте аккаунт в НЕОСЬ.';
   document.querySelector('#plan-grid').innerHTML = state.plans.map((plan) => `<article class="plan-card ${plan.featured ? 'featured' : ''}">
     ${plan.featured ? '<span class="plan-badge">РЕКОМЕНДУЕМЫЙ</span>' : ''}<span class="plan-label">${escapeHtml(plan.name)}</span>
@@ -508,6 +511,7 @@ document.querySelector('#servers-table').addEventListener('click', async (event)
     if (!activeDeviceServer) return;
     document.querySelector('#device-server-title').textContent = `Устройства · ${activeDeviceServer.name}`;
     document.querySelector('#device-form').reset();
+    document.querySelector('#peer-status-form').reset();
     document.querySelector('#device-manager-view').hidden = false;
     document.querySelector('#device-profile-view').hidden = true;
     document.querySelector('#device-manager-dialog').showModal();
@@ -554,8 +558,22 @@ document.querySelector('#servers-table').addEventListener('click', async (event)
 async function refreshDeviceList() {
   if (!liveMode || !activeDeviceServer) return;
   const peers = await apiRequest(`/admin/servers/${encodeURIComponent(activeDeviceServer.id)}/peers`);
+  listedPeers = peers;
   const list = document.querySelector('#device-list');
-  list.innerHTML = peers.length ? peers.map((peer) => `<div class="device-row"><div><strong>${escapeHtml(peer.name)}</strong><small>${escapeHtml(peer.address)} · ${peer.status === 'active' ? 'активно' : 'отозвано'}</small></div>${peer.status === 'active' ? `<button class="text-action revoke-device" type="button" data-id="${escapeHtml(peer.id)}">Отозвать</button>` : '<span class="device-revoked">ОТОЗВАНО</span>'}</div>`).join('') : '<div class="device-empty">Профилей пока нет. Создайте первое устройство выше.</div>';
+  const stateLabel = { recent: 'НЕДАВНЕЕ ПОДКЛЮЧЕНИЕ', previous: 'ПОДКЛЮЧАЛОСЬ РАНЬШЕ', never: 'ЕЩЁ НЕ ПОДКЛЮЧАЛОСЬ', unknown: 'СТАТУС НЕИЗВЕСТЕН', revoked: 'ДОСТУП ОТОЗВАН' };
+  list.innerHTML = peers.length ? peers.map((peer) => {
+    const ownerLine = peer.user_email
+      ? `${peer.user_name || 'Пользователь'} · ${peer.user_email}${peer.user_state === 'pending' ? ' · ожидает регистрации в НЕОСЬ' : ''}`
+      : 'Владелец не указан';
+    const handshakeTime = peer.last_handshake_at ? ` · ${new Date(peer.last_handshake_at).toLocaleString('ru-RU')}` : '';
+    const ownerAction = peer.status === 'active' && !peer.user_email
+      ? `<button class="text-action assign-peer-owner" type="button" data-id="${escapeHtml(peer.id)}">Назначить владельца</button>`
+      : '';
+    const revokeAction = peer.status === 'active'
+      ? `<button class="text-action revoke-device" type="button" data-id="${escapeHtml(peer.id)}">Отозвать</button>`
+      : '<span class="device-revoked">ОТОЗВАНО</span>';
+    return `<div class="device-row"><div><strong>${escapeHtml(peer.name)}</strong><small>${escapeHtml(peer.address)} · ${peer.source === 'qr' ? 'QR-профиль' : 'профиль'} · ${peer.status === 'active' ? 'активен' : 'отозван'}</small><small class="peer-owner">${escapeHtml(ownerLine)}</small><small class="peer-connection ${peer.connection_state === 'recent' ? 'is-connected' : ''}">${escapeHtml(stateLabel[peer.connection_state] || stateLabel.unknown)}${escapeHtml(handshakeTime)}</small></div><div class="device-row-actions">${ownerAction}${revokeAction}</div></div>`;
+  }).join('') : '<div class="device-empty">Профилей пока нет. Создайте первое устройство выше.</div>';
 }
 
 document.querySelector('#device-form').addEventListener('submit', async (event) => {
@@ -563,7 +581,12 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
   if (!activeDeviceServer) return;
   const form = event.currentTarget;
   const submit = form.querySelector('[type="submit"]');
-  const body = { name: form.elements.name.value.trim(), password: form.elements.password.value };
+  const body = {
+    name: form.elements.name.value.trim(),
+    ownerName: form.elements.ownerName.value.trim(),
+    ownerEmail: form.elements.ownerEmail.value.trim(),
+    password: form.elements.password.value,
+  };
   submit.disabled = true;
   try {
     const result = await apiRequest(`/admin/servers/${encodeURIComponent(activeDeviceServer.id)}/peers`, { method: 'POST', body });
@@ -586,7 +609,37 @@ document.querySelector('#refresh-devices').addEventListener('click', async () =>
   try { await refreshDeviceList(); } catch (error) { showToast(error.message || 'Не удалось обновить список устройств.'); }
 });
 
+document.querySelector('#peer-status-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!activeDeviceServer) return;
+  const form = event.currentTarget;
+  const button = form.querySelector('[type="submit"]');
+  const body = { password: form.elements.password.value };
+  button.disabled = true;
+  try {
+    const peers = await apiRequest(`/admin/servers/${encodeURIComponent(activeDeviceServer.id)}/peers/status`, { method: 'POST', body });
+    listedPeers = peers;
+    await refreshDeviceList();
+    await loadLiveData();
+    showToast('Статус обновлён по последнему handshake WireGuard.');
+  } catch (error) {
+    showToast(error.message || 'Не удалось проверить подключения.');
+  } finally {
+    form.elements.password.value = '';
+    button.disabled = false;
+  }
+});
+
 document.querySelector('#device-list').addEventListener('click', (event) => {
+  const assignButton = event.target.closest('.assign-peer-owner');
+  if (assignButton && activeDeviceServer) {
+    assigningPeerOwner = { id: assignButton.dataset.id, serverId: activeDeviceServer.id };
+    const peer = listedPeers.find((item) => item.id === assigningPeerOwner.id);
+    document.querySelector('#assign-peer-owner-note').textContent = `Устройство «${peer?.name || 'без названия'}». Укажите владельца, которому выдали этот QR-профиль.`;
+    document.querySelector('#assign-peer-owner-form').reset();
+    document.querySelector('#assign-peer-owner-dialog').showModal();
+    return;
+  }
   const button = event.target.closest('.revoke-device');
   if (!button || !activeDeviceServer) return;
   revokingPeer = { id: button.dataset.id, serverId: activeDeviceServer.id };
@@ -594,6 +647,28 @@ document.querySelector('#device-list').addEventListener('click', (event) => {
   document.querySelector('#revoke-device-name').textContent = `Устройство «${row?.querySelector('strong')?.textContent || 'без названия'}» будет отключено.`;
   document.querySelector('#revoke-device-form').reset();
   document.querySelector('#revoke-device-dialog').showModal();
+});
+
+document.querySelector('#assign-peer-owner-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!assigningPeerOwner) return;
+  const form = event.currentTarget;
+  const button = form.querySelector('[type="submit"]');
+  button.disabled = true;
+  try {
+    await apiRequest(`/admin/servers/${encodeURIComponent(assigningPeerOwner.serverId)}/peers/${encodeURIComponent(assigningPeerOwner.id)}/owner`, {
+      method: 'PATCH',
+      body: { ownerName: form.elements.ownerName.value.trim(), ownerEmail: form.elements.ownerEmail.value.trim() },
+    });
+    document.querySelector('#assign-peer-owner-dialog').close();
+    await refreshDeviceList();
+    await loadLiveData();
+    showToast('QR-профиль связан с пользователем.');
+  } catch (error) {
+    showToast(error.message || 'Не удалось назначить владельца.');
+  } finally {
+    button.disabled = false;
+  }
 });
 
 document.querySelector('#revoke-device-form').addEventListener('submit', async (event) => {
@@ -651,6 +726,8 @@ document.querySelector('#device-manager-dialog').addEventListener('close', () =>
   document.querySelector('#profile-qr').removeAttribute('src');
   document.querySelector('#profile-config').value = '';
   document.querySelector('#device-form').reset();
+  document.querySelector('#peer-status-form').reset();
+  listedPeers = [];
   activeDeviceServer = null;
 });
 
@@ -659,6 +736,13 @@ document.querySelector('#cancel-revoke-device').addEventListener('click', () => 
 document.querySelector('#revoke-device-dialog').addEventListener('close', () => {
   revokingPeer = null;
   document.querySelector('#revoke-device-form').reset();
+});
+
+document.querySelector('#close-assign-peer-owner').addEventListener('click', () => document.querySelector('#assign-peer-owner-dialog').close());
+document.querySelector('#cancel-assign-peer-owner').addEventListener('click', () => document.querySelector('#assign-peer-owner-dialog').close());
+document.querySelector('#assign-peer-owner-dialog').addEventListener('close', () => {
+  assigningPeerOwner = null;
+  document.querySelector('#assign-peer-owner-form').reset();
 });
 
 document.querySelector('#edit-server-form').addEventListener('submit', async (event) => {

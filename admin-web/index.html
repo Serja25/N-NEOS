@@ -6,6 +6,13 @@
     <meta name="theme-color" content="#08090d" />
     <title>НЕОСЬ — Панель оператора</title>
     <link rel="stylesheet" href="./styles.css" />
+    <style>
+      .peer-status-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:0 10px;margin:12px 0 0!important;padding:12px!important;border:1px solid #2b2e39;border-radius:6px;background:#0d0f14}
+      .peer-status-form label{margin:0 0 9px!important}.peer-status-form .dialog-note{grid-column:1/-1;margin:0}.peer-status-form .secondary-button{margin-bottom:9px}
+      .peer-owner{color:#b6a2c9!important;overflow-wrap:anywhere}.peer-connection{color:#858b99!important}.peer-connection.is-connected{color:#74d7aa!important}
+      .device-row-actions{display:flex;align-items:center;gap:9px;flex:0 0 auto}.device-row-actions .text-action{padding:3px 0}.qr-user-mark{color:#b58be0!important}.dialog-note+.dialog-note{margin-top:10px}
+      @media(max-width:520px){.peer-status-form{grid-template-columns:1fr}.peer-status-form .secondary-button{justify-self:start;margin:0 0 9px}.peer-status-form .dialog-note{grid-column:auto}.device-row-actions{align-items:flex-end;flex-direction:column;gap:5px}}
+    </style>
   </head>
   <body>
     <div class="app-shell">
@@ -137,9 +144,15 @@
         <div class="dialog-top"><div><div class="eyebrow">УПРАВЛЕНИЕ ДОСТУПОМ</div><h2 id="device-server-title">Устройства сервера</h2></div><button class="close-button" id="close-device-manager" type="button" aria-label="Закрыть">×</button></div>
         <form id="device-form">
           <label>Название устройства<input name="name" required maxlength="60" placeholder="Например: iPhone Сергея" /></label>
+          <div class="form-row"><label>Имя владельца<input name="ownerName" required maxlength="80" placeholder="Например: Сергей Иванов" /></label><label>Email владельца<input name="ownerEmail" type="email" required maxlength="254" placeholder="sergey@example.com" /></label></div>
           <label>SSH-пароль VPS<input name="password" type="password" required maxlength="200" autocomplete="new-password" /></label>
-          <p class="dialog-note">Пароль нужен только для настройки VPS через SSH и сразу удаляется. Приватный ключ устройства не сохраняется в панели; его нужно скачать или отсканировать сейчас.</p>
+          <p class="dialog-note">Укажите того, кому выдаёте QR-профиль. Если аккаунта с таким email ещё нет, он появится в списке пользователей как «Ожидает регистрации». При регистрации в НЕОСЬ нужно использовать этот же email. SSH-пароль нужен только для этой операции; приватный ключ показывается один раз.</p>
           <div class="dialog-actions"><button class="primary-button" type="submit">Создать профиль</button></div>
+        </form>
+        <form id="peer-status-form" class="peer-status-form">
+          <label>SSH-пароль для проверки подключений<input name="password" type="password" required maxlength="200" autocomplete="new-password" /></label>
+          <button class="secondary-button" type="submit">Обновить статус</button>
+          <p class="dialog-note">Проверка читает время последнего WireGuard handshake. Свежее рукопожатие подтверждает недавнюю активность; одно сканирование QR не сообщает VPS, кто отсканировал код.</p>
         </form>
         <div class="device-list-head"><div class="eyebrow">УСТРОЙСТВА</div><button class="secondary-button" id="refresh-devices" type="button">Обновить</button></div>
         <div class="device-list" id="device-list"></div>
@@ -159,6 +172,16 @@
         <label>SSH-пароль VPS<input name="password" type="password" required maxlength="200" autocomplete="new-password" /></label>
         <p class="dialog-note">Туннель этого устройства будет немедленно отключён на VPS. Его конфигурация перестанет работать.</p>
         <div class="dialog-actions"><button class="secondary-button" id="cancel-revoke-device" type="button">Отмена</button><button class="primary-button danger-button" type="submit">Отозвать доступ</button></div>
+      </form>
+    </dialog>
+    <dialog id="assign-peer-owner-dialog" class="dialog">
+      <form id="assign-peer-owner-form">
+        <div class="dialog-top"><div><div class="eyebrow">УЧЁТ ВЫДАННОГО QR-ПРОФИЛЯ</div><h2>Назначить пользователя</h2></div><button class="close-button" id="close-assign-peer-owner" type="button" aria-label="Закрыть">×</button></div>
+        <p id="assign-peer-owner-note" class="dialog-note"></p>
+        <label>Имя владельца<input name="ownerName" required maxlength="80" /></label>
+        <label>Email владельца<input name="ownerEmail" type="email" required maxlength="254" /></label>
+        <p class="dialog-note">Для существующего аккаунта укажите его email. Если аккаунта ещё нет, будет создана запись со статусом «Ожидает регистрации».</p>
+        <div class="dialog-actions"><button class="secondary-button" id="cancel-assign-peer-owner" type="button">Отмена</button><button class="primary-button" type="submit">Сохранить владельца</button></div>
       </form>
     </dialog>
     <dialog id="admin-login-dialog" class="dialog login-dialog">
