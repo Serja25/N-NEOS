@@ -336,6 +336,28 @@ class VPNService {
   }
 
   static String _userFacingError(Object error) {
+    if (error is WireGuardException) {
+      final detail = error.message.trim();
+      switch (error.code) {
+        case 'no_extension':
+          return 'В сборке iOS отсутствует расширение VPN. Обновите приложение.';
+        case 'not_prepared':
+          return 'Разрешите НЕОСЬ добавление конфигурации VPN в настройках iPhone.';
+        case 'bad_config':
+          return detail.isEmpty
+              ? 'Профиль WireGuard некорректен.'
+              : 'Профиль WireGuard: $detail';
+        case 'failed':
+          return detail.isEmpty
+              ? 'iOS не смогла запустить VPN-туннель.'
+              : 'Сбой запуска VPN: $detail';
+        default:
+          return detail.isEmpty
+              ? 'Ошибка VPN (${error.code}).'
+              : 'Ошибка VPN (${error.code}): $detail';
+      }
+    }
+
     final message = error is PlatformException ? error.message : null;
     if (message != null && message.isNotEmpty) return message;
     final text = error.toString();
