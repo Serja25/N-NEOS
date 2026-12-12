@@ -1,17 +1,28 @@
-# mobile_new
+# НЕОСЬ
 
-A new Flutter project.
+Мобильное приложение для подключения к WireGuard-серверам НЕОСЬ.
 
-## Getting Started
+## Подключение профиля
 
-This project is a starting point for a Flutter application.
+1. В админ-панели у настроенного узла создайте профиль устройства и откройте его QR-код.
+2. На главном экране НЕОСЬ нажмите «Сканировать QR» и наведите камеру на код.
+3. Нажмите «Активировать защиту» и разрешите iOS добавить VPN-конфигурацию.
+4. После подключения приложение покажет защищённый статус. В админ-панели устройство станет активным после получения сервером WireGuard handshake.
 
-A few resources to get you started if this is your first Flutter project:
+Конфигурация, включая приватный ключ профиля, хранится в защищённом хранилище устройства. Не публикуйте QR-код или файл `.conf`: ими можно подключиться к вашему VPN.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## iOS-сборка
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+В Xcode-проект уже добавлена цель Packet Tunnel. GitHub Actions после `flutter pub get` запускает `dart run flutter_wireguard_tunnel:setup_ios`, чтобы подготовить локальный комплект WireGuard; он исключён из Git, чтобы не добавлять большие бинарные файлы в репозиторий.
+
+На Mac для локальной сборки выполните из корня проекта:
+
+```sh
+flutter pub get
+dart run flutter_wireguard_tunnel:setup_ios
+flutter build ios --release
+```
+
+Для запуска VPN на iPhone необходимы iOS 16 или новее и подпись Apple Developer с разрешением Network Extension для приложения и Packet Tunnel. Текущая CI-команда `flutter build ios --release --no-codesign` проверяет компиляцию и формирует неподписанную сборку; установить её на iPhone для проверки VPN без подписи нельзя. Не отправляйте сертификаты и пароли в чат или GitHub-код.
+
+На Windows установленную iOS-сборку нельзя собрать локально: проект нужно собирать в macOS/Xcode или через GitHub Actions.

@@ -4,7 +4,6 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'core/network/dio_client.dart';
 import 'core/storage/secure_storage.dart';
-import 'core/vpn/vpn_platform_channel.dart';
 import 'core/push/push_service.dart';
 import 'features/auth/data/datasources/auth_local_datasource.dart';
 import 'features/auth/data/datasources/auth_remote_datasource.dart';
@@ -81,12 +80,7 @@ Future<void> initDependencies() async {
     () => DioClient(sl<SecureStorage>()),
   );
 
-  // Platform Channels
-  sl.registerLazySingleton<VPNPlatformChannel>(() => VPNPlatformChannel.instance);
   sl.registerLazySingleton<PushService>(() => PushService());
-
-  // Initialize VPN platform channel
-  VPNPlatformChannel.initialize();
 
   // Auth - Data Sources
   sl.registerLazySingleton<AuthLocalDataSource>(

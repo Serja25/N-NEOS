@@ -1,6 +1,9 @@
 import 'dart:async';
-import 'package:flutter_bloc/flutter_bloc.dart';
+
 import 'package:equatable/equatable.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
 import '../../data/vpn_service.dart';
 
 part 'vpn_event.dart';
@@ -12,6 +15,7 @@ class VPNBloc extends Bloc<VPNEvent, VPNState> {
   VPNBloc() : super(const VPNState()) {
     on<VPNInitialize>(_onInitialize);
     on<VPNConnect>(_onConnect);
+    on<VPNProfileImported>(_onProfileImported);
     on<VPNDisconnect>(_onDisconnect);
     on<VPNToggle>(_onToggle);
     on<VPNServerSelected>(_onServerSelected);
@@ -19,10 +23,13 @@ class VPNBloc extends Bloc<VPNEvent, VPNState> {
     on<VPNStatisticsUpdated>(_onStatisticsUpdated);
     on<VPNServersLoaded>(_onServersLoaded);
     on<VPNOnDemandChanged>(_onOnDemandChanged);
+    _statusSubscription = VPNService.statusStream.listen((status) {
+      add(VPNStatusUpdated(status));
+    });
   }
 
   Future<void> _onInitialize(VPNInitialize event, Emitter<VPNState> emit) async {
-    emit(state.copyWith(status: VPNStatus.connecting));
+    emit(state.copyWith(status: VPNStatus.disconnected));
     try {
       final initialized = await VPNService.initialize();
       if (!initialized) {
@@ -32,9 +39,14 @@ class VPNBloc extends Bloc<VPNEvent, VPNState> {
         ));
         return;
       }
+      emit(state.copyWith(isInitialized: true));
 
       final servers = await VPNService.getServers();
       add(VPNServersLoaded(servers));
+      final savedServer = await VPNService.getSavedServer();
+      if (savedServer != null) {
+        add(VPNProfileImported(savedServer));
+      }
       final status = await VPNService.getStatus();
       add(VPNStatusUpdated(status));
     } catch (error) {
@@ -46,13 +58,36 @@ class VPNBloc extends Bloc<VPNEvent, VPNState> {
   }
 
   Future<void> _onConnect(VPNConnect event, Emitter<VPNState> emit) async {
-    emit(state.copyWith(status: VPNStatus.connecting, error: null));
+    emit(state.copyWith(
+      status: VPNStatus.connecting,
+      error: null,
+      clearError: true,
+    ));
     try {
-      await VPNService.connect();
+      final connected = await VPNService.connect();
+      if (!connected) {
+        emit(state.copyWith(
+          status: VPNStatus.disconnected,
+          error: 'Подтвердите добавление VPN-конфигурации на iPhone.',
+        ));
+      }
       // Status will be updated via event stream
     } catch (e) {
-      emit(state.copyWith(status: VPNStatus.failed, error: e.toString()));
+      final message = e is PlatformException && e.message != null
+          ? e.message!
+          : e.toString();
+      emit(state.copyWith(status: VPNStatus.failed, error: message));
     }
+  }
+
+  void _onProfileImported(
+    VPNProfileImported event,
+    Emitter<VPNState> emit,
+  ) {
+    emit(state.copyWith(
+      selectedServer: event.server,
+      clearError: true,
+    ));
   }
 
   Future<void> _onDisconnect(VPNDisconnect event, Emitter<VPNState> emit) async {
@@ -114,7 +149,10 @@ class VPNBloc extends Bloc<VPNEvent, VPNState> {
 
     emit(state.copyWith(
       status: newStatus,
-      currentServer: server ?? state.currentServer,
+      currentServer: server ??
+          (newStatus == VPNStatus.connected
+              ? state.selectedServer
+              : state.currentServer),
       error: statusMap['error'],
     ));
 

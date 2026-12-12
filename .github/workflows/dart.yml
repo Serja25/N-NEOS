@@ -27,6 +27,9 @@ jobs:
           channel: 'stable'
       - run: flutter pub get
 
+      - name: Prepare WireGuard tunnel kit for the iOS extension
+        run: dart run flutter_wireguard_tunnel:setup_ios
+
       - name: Regenerate Freezed and JSON code
         run: |
           dart run build_runner clean

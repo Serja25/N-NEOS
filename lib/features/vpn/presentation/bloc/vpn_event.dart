@@ -11,6 +11,14 @@ class VPNInitialize extends VPNEvent {}
 
 class VPNConnect extends VPNEvent {}
 
+class VPNProfileImported extends VPNEvent {
+  final VPNServer server;
+  const VPNProfileImported(this.server);
+
+  @override
+  List<Object?> get props => [server.id];
+}
+
 class VPNDisconnect extends VPNEvent {}
 
 class VPNToggle extends VPNEvent {}

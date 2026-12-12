@@ -1,8 +1,12 @@
 import 'dart:async';
-import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart';
+import 'dart:io';
 
-/// VPN connection status
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_wireguard_tunnel/flutter_wireguard_tunnel.dart';
+
+/// VPN connection status.
 enum VPNStatus {
   disconnected,
   connecting,
@@ -10,7 +14,10 @@ enum VPNStatus {
   failed,
 }
 
-/// VPN connection statistics
+/// VPN connection statistics.
+///
+/// The current WireGuard tunnel package does not expose traffic counters, so
+/// these values intentionally remain zero until native statistics are added.
 class VPNStatistics {
   final int bytesSent;
   final int bytesReceived;
@@ -26,15 +33,19 @@ class VPNStatistics {
     this.lastHandshake,
   });
 
-  factory VPNStatistics.empty() => VPNStatistics(lastHandshake: DateTime.fromMillisecondsSinceEpoch(0));
+  factory VPNStatistics.empty() => const VPNStatistics();
 
   factory VPNStatistics.fromMap(Map<String, dynamic> map) => VPNStatistics(
-    bytesSent: map['bytesSent'] ?? 0,
-    bytesReceived: map['bytesReceived'] ?? 0,
-    packetsSent: map['packetsSent'] ?? 0,
-    packetsReceived: map['packetsReceived'] ?? 0,
-    lastHandshake: DateTime.fromMillisecondsSinceEpoch((map['lastHandshake'] ?? 0).toInt()),
-  );
+        bytesSent: (map['bytesSent'] as num?)?.toInt() ?? 0,
+        bytesReceived: (map['bytesReceived'] as num?)?.toInt() ?? 0,
+        packetsSent: (map['packetsSent'] as num?)?.toInt() ?? 0,
+        packetsReceived: (map['packetsReceived'] as num?)?.toInt() ?? 0,
+        lastHandshake: map['lastHandshake'] == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(
+                (map['lastHandshake'] as num).toInt(),
+              ),
+      );
 
   int get totalBytes => bytesSent + bytesReceived;
   String get formattedTotal => _formatBytes(totalBytes);
@@ -44,12 +55,14 @@ class VPNStatistics {
   static String _formatBytes(int bytes) {
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    if (bytes < 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
     return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
   }
 }
 
-/// VPN Server model
+/// VPN server model used by the interface.
 class VPNServer {
   final String id;
   final String name;
@@ -63,7 +76,7 @@ class VPNServer {
   final String endpoint;
   final String publicKey;
 
-  VPNServer({
+  const VPNServer({
     required this.id,
     required this.name,
     required this.country,
@@ -78,166 +91,259 @@ class VPNServer {
   });
 
   factory VPNServer.fromMap(Map<String, dynamic> map) => VPNServer(
-    id: map['id'] ?? '',
-    name: map['name'] ?? '',
-    country: map['country'] ?? '',
-    countryName: map['countryName'] ?? '',
-    city: map['city'],
-    latitude: (map['lat'] ?? 0).toDouble(),
-    longitude: (map['lon'] ?? 0).toDouble(),
-    load: map['load'] ?? 0,
-    capacity: map['capacity'] ?? 100,
-    endpoint: map['endpoint'] ?? '',
-    publicKey: map['publicKey'] ?? '',
-  );
+        id: map['id'] as String? ?? '',
+        name: map['name'] as String? ?? '',
+        country: map['country'] as String? ?? '',
+        countryName: map['countryName'] as String? ?? '',
+        city: map['city'] as String?,
+        latitude: (map['lat'] as num?)?.toDouble() ?? 0,
+        longitude: (map['lon'] as num?)?.toDouble() ?? 0,
+        load: (map['load'] as num?)?.toInt() ?? 0,
+        capacity: (map['capacity'] as num?)?.toInt() ?? 100,
+        endpoint: map['endpoint'] as String? ?? '',
+        publicKey: map['publicKey'] as String? ?? '',
+      );
 
   double get loadPercent => capacity > 0 ? load / capacity * 100 : 0;
-  String get flagEmoji => _countryCodeToEmoji(country);
-
-  static String _countryCodeToEmoji(String code) {
-    return code.toUpperCase().codeUnits.map((c) => String.fromCharCode(c + 127397)).join();
-  }
+  String get flagEmoji => country.isEmpty
+      ? ''
+      : country
+          .toUpperCase()
+          .codeUnits
+          .map((code) => String.fromCharCode(code + 127397))
+          .join();
 }
 
-/// VPN Service - communicates with native iOS/Android VPN implementations
+/// Reads WireGuard profiles from QR codes and controls the platform tunnel.
+///
+/// The profile contains a private key, so it is kept in Keychain/secure
+/// storage and is never written to logs or ordinary app preferences.
 class VPNService {
-  static const MethodChannel _channel = MethodChannel('nova_vpn/vpn');
-  static const EventChannel _eventChannel = EventChannel('nova_vpn/vpn_events');
+  static const WireGuardTunnel _tunnel = WireGuardTunnel();
+  static const FlutterSecureStorage _storage = FlutterSecureStorage();
+  static const String _profileKey = 'neos_wireguard_profile_v1';
 
   static final StreamController<Map<String, dynamic>> _statusController =
       StreamController<Map<String, dynamic>>.broadcast();
+  static Stream<Map<String, dynamic>> get statusStream =>
+      _statusController.stream;
 
-  static Stream<Map<String, dynamic>> get statusStream => _statusController.stream;
-
+  static Timer? _statusTimer;
   static bool _isInitialized = false;
+  static VPNStatus _lastStatus = VPNStatus.disconnected;
 
-  /// Initialize VPN service
   static Future<bool> initialize() async {
-    if (_isInitialized) return true;
+    if (!Platform.isIOS && !Platform.isAndroid) return false;
+
     try {
-      final result = await _channel.invokeMethod('initialize');
-      _isInitialized = result == true;
-      _listenToEvents();
-      return _isInitialized;
-    } on PlatformException catch (e) {
-      debugPrint('VPN initialize failed: ${e.message}');
+      await _tunnel.state();
+      _isInitialized = true;
+      _statusTimer ??= Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => _refreshStatus(),
+      );
+      await _refreshStatus();
+      return true;
+    } on PlatformException catch (error) {
+      // Some platforms report an absent tunnel as a platform error. The app
+      // can still import a profile and request system permission afterwards.
+      debugPrint('VPN initialization failed: ${error.message}');
+      _isInitialized = true;
+      _statusTimer ??= Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => _refreshStatus(),
+      );
+      _publish(VPNStatus.disconnected);
+      return true;
+    } catch (error) {
+      debugPrint('VPN initialization failed: $error');
       return false;
     }
   }
 
-  /// Connect to VPN
+  static Future<VPNServer?> getSavedServer() async {
+    final profile = await _storage.read(key: _profileKey);
+    if (profile == null || profile.trim().isEmpty) return null;
+    return _serverFromProfile(profile);
+  }
+
+  /// Validates and securely saves a WireGuard Quick configuration.
+  static Future<VPNServer> importProfile(String profile) async {
+    WireGuardConfig.parse(profile);
+    final server = _serverFromProfile(profile);
+    if (server.endpoint.isEmpty || server.publicKey.isEmpty) {
+      throw const FormatException(
+        'В QR-коде отсутствуют адрес или ключ сервера WireGuard.',
+      );
+    }
+
+    if (_lastStatus == VPNStatus.connected) {
+      await _tunnel.stop();
+      _publish(VPNStatus.disconnected);
+    }
+
+    // Keep the original text so optional WireGuard fields are preserved.
+    await _storage.write(key: _profileKey, value: profile.trim());
+    return server;
+  }
+
+  static Future<bool> hasProfile() async =>
+      (await _storage.read(key: _profileKey))?.trim().isNotEmpty ?? false;
+
+  static Future<void> removeProfile() async {
+    if (_lastStatus == VPNStatus.connected) await _tunnel.stop();
+    await _storage.delete(key: _profileKey);
+    _publish(VPNStatus.disconnected);
+  }
+
   static Future<bool> connect() async {
+    final profile = await _storage.read(key: _profileKey);
+    if (profile == null || profile.trim().isEmpty) {
+      throw PlatformException(
+        code: 'missing_profile',
+        message: 'Сначала отсканируйте QR-код сервера.',
+      );
+    }
+
+    _publish(VPNStatus.connecting);
     try {
-      final result = await _channel.invokeMethod('connect');
-      return result == true;
-    } on PlatformException catch (e) {
-      debugPrint('VPN connect failed: ${e.message}');
-      rethrow;
+      if (!await _tunnel.prepare()) {
+        _publish(VPNStatus.disconnected);
+        return false;
+      }
+      await _tunnel.start(WireGuardConfig.parse(profile));
+      await _refreshStatus();
+      return _lastStatus == VPNStatus.connected;
+    } catch (error) {
+      final message = _userFacingError(error);
+      _publish(VPNStatus.failed, error: message);
+      throw PlatformException(code: 'vpn_start_failed', message: message);
     }
   }
 
-  /// Disconnect from VPN
   static Future<bool> disconnect() async {
     try {
-      final result = await _channel.invokeMethod('disconnect');
-      return result == true;
-    } on PlatformException catch (e) {
-      debugPrint('VPN disconnect failed: ${e.message}');
+      await _tunnel.stop();
+      _publish(VPNStatus.disconnected);
+      return true;
+    } catch (error) {
+      debugPrint('VPN disconnect failed: $error');
+      _publish(VPNStatus.failed, error: _userFacingError(error));
       return false;
     }
   }
 
-  /// Toggle VPN connection
   static Future<bool> toggle() async {
-    try {
-      final result = await _channel.invokeMethod('toggle');
-      return result == true;
-    } on PlatformException catch (e) {
-      debugPrint('VPN toggle failed: ${e.message}');
-      rethrow;
+    if (_lastStatus == VPNStatus.connected ||
+        _lastStatus == VPNStatus.connecting) {
+      return disconnect();
     }
+    return connect();
   }
 
-  /// Get current VPN status
   static Future<Map<String, dynamic>> getStatus() async {
-    try {
-      return await _channel.invokeMethod('getStatus');
-    } on PlatformException catch (e) {
-      debugPrint('VPN getStatus failed: ${e.message}');
-      return {'status': 'disconnected', 'error': e.message};
-    }
+    await _refreshStatus();
+    return {'status': _statusName(_lastStatus)};
   }
 
-  /// Get connection statistics
-  static Future<VPNStatistics> getStatistics() async {
-    try {
-      final result = await _channel.invokeMethod('getStatistics');
-      return VPNStatistics.fromMap(Map<String, dynamic>.from(result));
-    } on PlatformException catch (e) {
-      debugPrint('VPN getStatistics failed: ${e.message}');
-      return VPNStatistics.empty();
-    }
-  }
+  static Future<VPNStatistics> getStatistics() async => VPNStatistics.empty();
 
-  /// Get available servers
   static Future<List<VPNServer>> getServers() async {
-    try {
-      final result = await _channel.invokeMethod('getServers');
-      final List<dynamic> servers = result['servers'] ?? [];
-      return servers.map((s) => VPNServer.fromMap(Map<String, dynamic>.from(s))).toList();
-    } on PlatformException catch (e) {
-      debugPrint('VPN getServers failed: ${e.message}');
-      return [];
-    }
+    final server = await getSavedServer();
+    return server == null ? <VPNServer>[] : <VPNServer>[server];
   }
 
-  /// Select specific server
   static Future<bool> selectServer(String serverId) async {
-    try {
-      final result = await _channel.invokeMethod('selectServer', {'serverId': serverId});
-      return result == true;
-    } on PlatformException catch (e) {
-      debugPrint('VPN selectServer failed: ${e.message}');
-      return false;
-    }
+    final server = await getSavedServer();
+    return server?.id == serverId;
   }
 
-  /// Enable/disable on-demand connection
-  static Future<bool> setOnDemand(bool enabled) async {
-    try {
-      final result = await _channel.invokeMethod('setOnDemand', {'enabled': enabled});
-      return result == true;
-    } on PlatformException catch (e) {
-      debugPrint('VPN setOnDemand failed: ${e.message}');
-      return false;
-    }
-  }
+  static Future<bool> setOnDemand(bool enabled) async => false;
 
-  /// Request VPN permission
   static Future<bool> requestPermission() async {
     try {
-      final result = await _channel.invokeMethod('requestPermission');
-      return result == true;
-    } on PlatformException catch (e) {
-      debugPrint('VPN requestPermission failed: ${e.message}');
+      return await _tunnel.prepare();
+    } catch (error) {
+      debugPrint('VPN permission request failed: $error');
       return false;
     }
   }
 
-  /// Listen to native status events
-  static void _listenToEvents() {
-    _eventChannel.receiveBroadcastStream().listen(
-      (event) {
-        _statusController.add(Map<String, dynamic>.from(event));
-      },
-      onError: (error) {
-        debugPrint('VPN event stream error: $error');
-      },
+  static Future<void> _refreshStatus() async {
+    if (!_isInitialized) return;
+    try {
+      final tunnelState = await _tunnel.state();
+      final stateName = tunnelState.toString().split('.').last.toLowerCase();
+      if (stateName == 'up' || stateName == 'connected') {
+        _publish(VPNStatus.connected);
+      } else if (stateName == 'connecting' || stateName == 'reasserting') {
+        _publish(VPNStatus.connecting);
+      } else {
+        _publish(VPNStatus.disconnected);
+      }
+    } catch (error) {
+      debugPrint('VPN status update failed: $error');
+      if (_lastStatus != VPNStatus.failed) {
+        _publish(VPNStatus.disconnected);
+      }
+    }
+  }
+
+  static void _publish(VPNStatus status, {String? error}) {
+    if (_lastStatus == status && error == null) return;
+    _lastStatus = status;
+    if (!_statusController.isClosed) {
+      _statusController.add({
+        'status': _statusName(status),
+        if (error != null) 'error': error,
+      });
+    }
+  }
+
+  static String _statusName(VPNStatus status) => switch (status) {
+        VPNStatus.disconnected => 'disconnected',
+        VPNStatus.connecting => 'connecting',
+        VPNStatus.connected => 'connected',
+        VPNStatus.failed => 'failed',
+      };
+
+  static VPNServer _serverFromProfile(String profile) {
+    String valueFor(String key) {
+      final expression = RegExp(
+        '^\\s*${RegExp.escape(key)}\\s*=\\s*(.*?)\\s*$',
+        caseSensitive: false,
+        multiLine: true,
+      );
+      return expression.firstMatch(profile)?.group(1)?.trim() ?? '';
+    }
+
+    final endpoint = valueFor('Endpoint');
+    final publicKey = valueFor('PublicKey');
+    final displayName = endpoint.isEmpty ? 'WireGuard' : endpoint;
+    return VPNServer(
+      id: endpoint.isEmpty ? 'wireguard-profile' : endpoint,
+      name: displayName,
+      country: '',
+      countryName: 'Импортированный профиль',
+      latitude: 0,
+      longitude: 0,
+      load: 0,
+      capacity: 100,
+      endpoint: endpoint,
+      publicKey: publicKey,
     );
   }
 
-  /// Dispose resources
-  static void dispose() {
-    _statusController.close();
+  static String _userFacingError(Object error) {
+    final message = error is PlatformException ? error.message : null;
+    if (message != null && message.isNotEmpty) return message;
+    final text = error.toString();
+    if (text.toLowerCase().contains('no_extension')) {
+      return 'В сборке iOS отсутствует расширение VPN. Обновите приложение.';
+    }
+    if (text.toLowerCase().contains('not_prepared')) {
+      return 'Разрешите НЕОСЬ добавление конфигурации VPN в настройках iPhone.';
+    }
+    return 'Не удалось запустить защищённое соединение.';
   }
 }

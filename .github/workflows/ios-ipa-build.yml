@@ -38,6 +38,10 @@ jobs:
         run: flutter pub get
         working-directory: .
 
+      - name: Prepare WireGuard tunnel kit for the iOS extension
+        run: dart run flutter_wireguard_tunnel:setup_ios
+        working-directory: .
+
       - name: Verify Flutter pod helper
         run: |
           test -f ios/Flutter/Generated.xcconfig

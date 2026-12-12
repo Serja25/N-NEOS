@@ -43,6 +43,7 @@ class VPNState extends Equatable {
     VPNServer? selectedServer,
     VPNStatistics? statistics,
     String? error,
+    bool clearError = false,
     bool? isOnDemandEnabled,
     bool? isInitialized,
   }) {
@@ -52,7 +53,7 @@ class VPNState extends Equatable {
       currentServer: currentServer ?? this.currentServer,
       selectedServer: selectedServer ?? this.selectedServer,
       statistics: statistics ?? this.statistics,
-      error: error ?? this.error,
+      error: clearError ? null : error ?? this.error,
       isOnDemandEnabled: isOnDemandEnabled ?? this.isOnDemandEnabled,
       isInitialized: isInitialized ?? this.isInitialized,
     );

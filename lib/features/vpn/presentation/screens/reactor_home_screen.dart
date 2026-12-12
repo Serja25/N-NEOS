@@ -9,7 +9,7 @@ import 'package:neos/core/theme/app_theme.dart';
 import '../../data/vpn_service.dart';
 import '../bloc/vpn_bloc.dart';
 import 'reactor_painters.dart';
-import 'server_map_screen.dart';
+import 'wireguard_qr_scanner_screen.dart';
 
 /// Главный экран НЕОСЬ с энергетическим порталом и голографической картой
 class ReactorHomeScreen extends StatefulWidget {
@@ -74,8 +74,45 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     if (state.isConnected) {
       context.read<VPNBloc>().add(VPNDisconnect());
     } else if (!state.isConnecting) {
-      _triggerConnectionAnimation();
-      context.read<VPNBloc>().add(VPNConnect());
+      if (state.selectedServer == null) {
+        _scanServerProfile();
+      } else {
+        _triggerConnectionAnimation();
+        context.read<VPNBloc>().add(VPNConnect());
+      }
+    }
+  }
+
+  Future<void> _scanServerProfile() async {
+    final profile = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => const WireGuardQrScannerScreen(),
+      ),
+    );
+    if (!mounted || profile == null) return;
+
+    try {
+      final server = await VPNService.importProfile(profile);
+      if (!mounted) return;
+      context.read<VPNBloc>().add(VPNProfileImported(server));
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Профиль VPN сохранён на этом устройстве.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('QR-код не удалось сохранить. Проверьте профиль сервера.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
     }
   }
 
@@ -531,10 +568,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     final server = state.currentServer ?? state.selectedServer;
 
     return GestureDetector(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => const ServerMapScreen()),
-      ),
+      onTap: _scanServerProfile,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 300),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -561,7 +595,11 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
               ),
               const SizedBox(width: 8),
               Text(
-                server.name,
+                server.endpoint.isEmpty
+                    ? server.name
+                    : 'QR  ${server.endpoint}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: neos.coldSilver,
                   fontSize: 13,
@@ -577,7 +615,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
               ),
               const SizedBox(width: 8),
               Text(
-                'ВЫБРАТЬ СЕРВЕР',
+                'СКАНИРОВАТЬ QR',
                 style: TextStyle(
                   color: neos.iceBlue,
                   fontSize: 13,
@@ -613,9 +651,6 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
             _buildMainButton(state, neos),
 
             const SizedBox(height: 24),
-
-            // Статистика трафика
-            if (state.isConnected) _buildTrafficStats(state, neos),
 
             // Ошибка
             if (state.hasError) _buildErrorBanner(state, neos),
@@ -664,7 +699,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     } else {
       buttonColor = neos.electricPurple;
       mainText = 'АКТИВИРОВАТЬ ЗАЩИТУ';
-      subText = 'НАЖМИТЕ ДЛЯ ПОДКЛЮЧЕНИЯ';
+      subText = state.selectedServer == null
+          ? 'СНАЧАЛА СЧИТАЙТЕ QR-КОД СЕРВЕРА'
+          : 'НАЖМИТЕ ДЛЯ ПОДКЛЮЧЕНИЯ';
       shadows = [
         BoxShadow(
           color: neos.electricPurple.withValues(alpha: 0.3),
@@ -754,64 +791,6 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     );
   }
 
-  Widget _buildTrafficStats(VPNState state, NeosTheme neos) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.06), width: 1),
-        gradient: LinearGradient(
-          colors: [
-            neos.graphite900.withValues(alpha: 0.98),
-            neos.voidBlack.withValues(alpha: 0.98),
-          ],
-        ),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          _StatItem(
-            icon: Icons.arrow_upward_rounded,
-            label: 'ОТПРАВЛЕНО',
-            value: state.statistics.formattedSent,
-            color: neos.iceBlue,
-            theme: neos,
-          ),
-          _buildVerticalDivider(neos),
-          _StatItem(
-            icon: Icons.sync_rounded,
-            label: 'СЕРВЕР',
-            value: state.currentServer?.name ?? '—',
-            color: neos.electricPurple,
-            theme: neos,
-          ),
-          _buildVerticalDivider(neos),
-          _StatItem(
-            icon: Icons.arrow_downward_rounded,
-            label: 'ПОЛУЧЕНО',
-            value: state.statistics.formattedReceived,
-            color: neos.iceBlue,
-            theme: neos,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildVerticalDivider(NeosTheme neos) => Container(
-        width: 1,
-        height: 40,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              Colors.transparent,
-              neos.coldSilverMuted.withValues(alpha: 0.15),
-              Colors.transparent,
-            ],
-          ),
-        ),
-      );
-
   Widget _buildErrorBanner(VPNState state, NeosTheme neos) {
     return Container(
       margin: const EdgeInsets.only(top: 12),
@@ -837,7 +816,13 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
             ),
           ),
           TextButton(
-            onPressed: () => context.read<VPNBloc>().add(VPNConnect()),
+            onPressed: () {
+              if (state.selectedServer == null) {
+                _scanServerProfile();
+              } else {
+                context.read<VPNBloc>().add(VPNConnect());
+              }
+            },
             child: Text(
               'ПОВТОРИТЬ',
               style: TextStyle(color: neos.signalRed, fontSize: 11, fontWeight: FontWeight.w600, fontFamily: 'SpaceGrotesk'),
@@ -936,50 +921,4 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   bool get _isConnecting => context.read<VPNBloc>().state.isConnecting;
   VPNServer? get _currentServer => context.read<VPNBloc>().state.currentServer;
   List<VPNServer> get _currentServers => context.read<VPNBloc>().state.servers;
-}
-
-class _StatItem extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-  final Color color;
-  final NeosTheme theme;
-
-  const _StatItem({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.color,
-    required this.theme,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Icon(icon, color: color, size: 20),
-        const SizedBox(height: 4),
-        Text(
-          label,
-          style: TextStyle(
-            color: theme.coldSilverMuted,
-            fontSize: 8,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.8,
-            fontFamily: 'JetBrainsMono',
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: TextStyle(
-            color: color,
-            fontSize: 14,
-            fontWeight: FontWeight.w700,
-            fontFamily: 'JetBrainsMono',
-          ),
-        ),
-      ],
-    );
-  }
 }
