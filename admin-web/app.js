@@ -517,17 +517,26 @@ document.querySelector('#logout-button').addEventListener('click', async () => {
 });
 
 document.querySelector('#servers-table').addEventListener('click', async (event) => {
-  const devicesButton = event.target.closest('.manage-devices');
+  const clickTarget = event.target instanceof Element ? event.target : event.target?.parentElement;
+  const devicesButton = clickTarget?.closest('.manage-devices');
   if (devicesButton) {
-    activeDeviceServer = state.servers.find((item) => item.id === devicesButton.dataset.id) || null;
-    if (!activeDeviceServer) return;
+    activeDeviceServer = state.servers.find((item) => String(item.id) === String(devicesButton.dataset.id)) || null;
+    if (!activeDeviceServer) {
+      showToast('Сервер не найден в данных панели. Обновите список серверов.');
+      return;
+    }
     document.querySelector('#device-server-title').textContent = `Устройства · ${activeDeviceServer.name}`;
     document.querySelector('#device-form').reset();
     updateDeviceTypeCopy();
     document.querySelector('#peer-status-form').reset();
     document.querySelector('#device-manager-view').hidden = false;
     document.querySelector('#device-profile-view').hidden = true;
-    document.querySelector('#device-manager-dialog').showModal();
+    const deviceDialog = document.querySelector('#device-manager-dialog');
+    if (!deviceDialog || typeof deviceDialog.showModal !== 'function') {
+      showToast('Файлы панели не совпадают по версии. Обновите index.html и app.js вместе.');
+      return;
+    }
+    if (!deviceDialog.open) deviceDialog.showModal();
     try { await refreshDeviceList(); } catch (error) { showToast(error.message || 'Не удалось загрузить устройства.'); }
     return;
   }
