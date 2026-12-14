@@ -571,12 +571,16 @@ document.querySelector('#servers-table').addEventListener('click', async (event)
 function updateDeviceTypeCopy() {
   const form = document.querySelector('#device-form');
   const isRouter = form.elements.deviceType.value === 'router';
+  const subnetField = form.querySelector('.router-lan-subnet-field');
+  subnetField.hidden = !isRouter;
+  subnetField.querySelector('input').required = isRouter;
   document.querySelector('#device-type-note').textContent = isRouter
-    ? 'Укажите владельца и email аккаунта НЕОСЬ. Нужен Keenetic с поддержкой WireGuard (KeeneticOS 3.3+) и установленным компонентом WireGuard. После создания скачайте .conf и загрузите его в веб-интерфейсе: Другие подключения → WireGuard → Импорт из файла. Затем включите соединение. Профиль передаёт IPv4; IPv6-трафик через этот VPS не идёт. Приватный ключ показывается один раз.'
+    ? 'Укажите локальную подсеть Keenetic в формате 192.168.1.0/24. VPS добавит её в AllowedIPs и настроит обратный маршрут. Профиль роутера будет создан с MTU 1280 и полным IPv4-маршрутом через туннель. После создания скачайте .conf и импортируйте его в Keenetic: «Другие подключения» → «WireGuard» → «Импорт из файла». IPv6 через этот VPS не идёт. Приватный ключ показывается один раз.'
     : 'Укажите того, кому выдаёте QR-профиль. Если аккаунта с таким email ещё нет, он появится в списке пользователей как «Ожидает регистрации». При регистрации в НЕОСЬ нужно использовать этот же email. SSH-пароль нужен только для этой операции; приватный ключ показывается один раз.';
 }
 
 document.querySelector('#device-form').elements.deviceType.addEventListener('change', updateDeviceTypeCopy);
+updateDeviceTypeCopy();
 
 async function refreshDeviceList() {
   if (!liveMode || !activeDeviceServer) return;
@@ -608,6 +612,7 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
   const body = {
     name: form.elements.name.value.trim(),
     deviceType: form.elements.deviceType.value,
+    routerLanSubnet: form.elements.routerLanSubnet.value.trim(),
     ownerName: form.elements.ownerName.value.trim(),
     ownerEmail: form.elements.ownerEmail.value.trim(),
     password: form.elements.password.value,
@@ -624,7 +629,7 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
     if (isRouter) profileQr.removeAttribute('src');
     else profileQr.src = result.qrDataUrl;
     document.querySelector('#profile-instructions').textContent = isRouter
-      ? 'Профиль Keenetic готов. Скачайте .conf. В веб-интерфейсе роутера откройте «Другие подключения» → «WireGuard» → «Импорт из файла», выберите этот файл и включите соединение. Чтобы устройства домашней сети шли через VPN, назначьте им политику выхода через это WireGuard-подключение. Этот профиль передаёт IPv4; IPv6 через него не маршрутизируется.'
+      ? `Профиль Keenetic готов для подсети ${result.peer.routerLanSubnet}. В нём задан MTU 1280 и весь IPv4-трафик направляется в туннель. Скачайте .conf и импортируйте его в Keenetic: «Другие подключения» → «WireGuard» → «Импорт из файла», затем включите соединение. Серверный пир и обратный маршрут для этой подсети уже добавлены на VPS; IPv6 через этот VPS не идёт.`
       : 'Секретный ключ показан один раз. Отсканируйте QR-код WireGuard на телефоне или скачайте файл конфигурации и сохраните его в безопасном месте.';
     document.querySelector('#download-profile').textContent = isRouter ? 'Скачать .conf для Keenetic' : 'Скачать .conf';
     document.querySelector('#profile-config').value = result.config;

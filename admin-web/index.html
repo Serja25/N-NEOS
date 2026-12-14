@@ -146,6 +146,9 @@
         <div class="dialog-top"><div><div class="eyebrow">УПРАВЛЕНИЕ ДОСТУПОМ</div><h2 id="device-server-title">Устройства сервера</h2></div><button class="close-button" id="close-device-manager" type="button" aria-label="Закрыть">×</button></div>
         <form id="device-form">
           <label>Тип подключения<select name="deviceType"><option value="mobile">Телефон или планшет</option><option value="router">Роутер Keenetic — WireGuard</option></select></label>
+          <label class="router-lan-subnet-field" hidden>Локальная подсеть Keenetic
+            <input name="routerLanSubnet" type="text" value="192.168.1.0/24" maxlength="18" placeholder="192.168.1.0/24" autocomplete="off" />
+          </label>
           <label>Название устройства<input name="name" required maxlength="60" placeholder="Например: iPhone Сергея" /></label>
           <div class="form-row"><label>Имя владельца<input name="ownerName" required maxlength="80" placeholder="Например: Сергей Иванов" /></label><label>Email владельца<input name="ownerEmail" type="email" required maxlength="254" placeholder="sergey@example.com" /></label></div>
           <label>SSH-пароль VPS<input name="password" type="password" required maxlength="200" autocomplete="new-password" /></label>
