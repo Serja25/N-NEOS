@@ -65,6 +65,9 @@ jobs:
         run: flutter build ios --release --no-codesign
         working-directory: .
 
+      - name: Verify iOS VPN extension before packaging
+        run: python3 ios/verify_tunnel.py build/ios/iphoneos/Runner.app
+
       - name: Create IPA payload
         run: |
           mkdir -p Payload
