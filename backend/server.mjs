@@ -1,4 +1,5 @@
 import {awgScript,parseAwg,awgProfile} from './provision/awg.mjs';
+import {installPhones} from './provision/phones.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -556,6 +557,7 @@ function peerConnectionState(lastHandshakeAt) {
 function mapPeer(row) {
   return {
     ...row,
+    delivery: row.source === 'iphone' ? phones.status(row.id) : undefined,
     bytes_received: Number(row.bytes_received || 0),
     bytes_sent: Number(row.bytes_sent || 0),
     connection_state: row.status === 'revoked' ? 'revoked' : peerConnectionState(row.last_handshake_at),
@@ -771,6 +773,8 @@ function requireUser(req, res, next) {
   req.user = publicUser(session);
   next();
 }
+
+const phones = installPhones(app, db, requireAdmin, allowOperation, parsePeerOwner);
 
 app.get('/api/health', (_req, res) => res.json({ data: { status: 'ok', api: 'neos-control', vpnAdapter: 'ssh-wireguard-provisioner' } }));
 
@@ -1053,7 +1057,17 @@ app.post('/api/admin/servers/:id/peers/status', requireAdmin, async (req, res) =
 
 app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
   let input;
-  try { input = parsePeerRequest(req.body || {}); }
+  try {
+    const body = req.body || {};
+    if (body.deviceType === 'iphone') {
+      const phone = phones.recipient(body.phoneId);
+      if (!phone) throw new Error('Сначала привяжите iPhone и выберите его в списке.');
+      input = parsePeerRequest({...body, deviceType:'mobile', ownerName:phone.owner_name, ownerEmail:phone.email});
+      input.phone = phone;
+    } else {
+      input = parsePeerRequest(body);
+    }
+  }
   catch (error) {
     if (req.body && typeof req.body === 'object') delete req.body.password;
     return reject(res, 400, error.message);
@@ -1093,15 +1107,16 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
     const owner = ownerResult.user;
     if (ownerResult.created) createdOwnerId = owner.id;
     const address = info?.address ?? peerAddress(server.id);
-    const { privateKey, publicKey: rawPublicKey } = makeWireGuardClientKeys();
+    const { privateKey, publicKey: rawPublicKey } = input.phone
+      ? {publicKey: phones.nextKey(input.phone.id)} : makeWireGuardClientKeys();
     const publicKey = safePeerKey(rawPublicKey);
-    const source = input.deviceType === 'router' ? 'router' : 'qr';
+    const source = input.phone ? 'iphone' : input.deviceType === 'router' ? 'router' : 'qr';
     const serverAllowedIPs = input.routerLanSubnet ? `${address}/32,${input.routerLanSubnet}` : `${address}/32`;
     const peer = { id: id(), serverId: server.id, name: input.name, deviceType: input.deviceType, address, publicKey, routerLanSubnet: input.routerLanSubnet, status: 'pending', createdAt: nowIso() };
     peerId = peer.id;
     const psk = awg ? crypto.randomBytes(32).toString('base64') : null;
     const profile = awg ? awgProfile(info,server.ssh_host,privateKey,publicKey,psk,input.deviceType==='mobile') : null;
-    const config = profile?.config ?? [
+    const config = input.phone ? null : profile?.config ?? [
       '[Interface]',
       `PrivateKey = ${privateKey}`,
       `Address = ${address}/32`,
@@ -1115,7 +1130,7 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
       'PersistentKeepalive = 25',
       '',
     ].join('\n');
-    const qrDataUrl = input.deviceType === 'mobile'
+    const qrDataUrl = !input.phone && input.deviceType === 'mobile'
       ? await QRCode.toDataURL(profile?.qr ?? config, {
           errorCorrectionLevel: 'M', margin: awg ? 4 : 2, width: awg ? 720 : 360,
           color: { dark: '#11131a', light: '#ffffff' },
@@ -1124,6 +1139,7 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
     db.prepare(`INSERT INTO wireguard_peers(id, server_id, name, device_type, address, public_key, status, created_at, user_id, source, router_lan_subnet, protocol)
       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`).run(peer.id, peer.serverId, peer.name, peer.deviceType, peer.address, peer.publicKey, peer.createdAt, owner.id, source, peer.routerLanSubnet, input.protocol);
 
+    if (input.phone) phones.assign(peer,input.phone,server);
     const marker = `# NEOS-PEER ${publicKey}`;
     const script = `set -Eeuo pipefail
 CONFIG=/etc/wireguard/neos0.conf
@@ -1134,7 +1150,7 @@ ROUTER_LAN_SUBNET='${input.routerLanSubnet || ''}'
 MARKER='${marker}'
 test -r "$CONFIG" || { echo 'Файл конфигурации WireGuard не найден.' >&2; exit 31; }
 wg show "$IFACE" >/dev/null 2>&1 || { echo 'Интерфейс neos0 не запущен.' >&2; exit 32; }
-if grep -Fq "$MARKER" "$CONFIG"; then echo 'Такое устройство уже существует на сервере.' >&2; exit 33; fi
+if wg show "$IFACE" peers | grep -Fxq "$PUBLIC_KEY" || grep -Fq "$MARKER" "$CONFIG"; then echo 'Такое устройство уже существует на сервере.' >&2; exit 33; fi
 printf '\\n%s\\n[Peer]\\nPublicKey = %s\\nAllowedIPs = %s\\n' "$MARKER" "$PUBLIC_KEY" "$SERVER_ALLOWED_IPS" >> "$CONFIG"
 rollback_peer_config() {
   TEMP_CONFIG="$(mktemp)"
@@ -1164,12 +1180,12 @@ echo NEOS_PEER_CREATED`;
     activatePeer();
     awgPending=null;
     res.set('Cache-Control','no-store');
-    addActivity(awg ? 'Добавлено устройство AmneziaWG' : peer.deviceType === 'router' ? 'Добавлен роутер Keenetic (WireGuard)' : 'Добавлено QR-устройство WireGuard', `${peer.name} · ${owner.email} · ${server.name}`);
+    addActivity(input.phone ? 'Отправлен профиль на iPhone' : awg ? 'Добавлено устройство AmneziaWG' : peer.deviceType === 'router' ? 'Добавлен роутер Keenetic (WireGuard)' : 'Добавлено QR-устройство WireGuard', `${peer.name} · ${owner.email} · ${server.name}`);
     return res.status(201).json({ data: {
       peer: { id: peer.id, protocol: input.protocol, serverId: peer.serverId, name: peer.name, deviceType: peer.deviceType, address: peer.address, routerLanSubnet: peer.routerLanSubnet, status: 'active', source, createdAt: peer.createdAt, userName: owner.name, userEmail: owner.email, userState: owner.state },
       config,
       qrDataUrl,
-      privateKeyDelivery: 'shown_once',
+      privateKeyDelivery: input.phone ? 'on_device' : 'shown_once',
     } });
   } catch (error) {
     if (awgPending) {

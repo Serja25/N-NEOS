@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#08090d" />
     <title>НЕОСЬ — Панель оператора</title>
-    <link rel="stylesheet" href="./styles.css?v=auto31" />
+    <link rel="stylesheet" href="./styles.css?v=phone1" />
     <style>
       .peer-status-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:0 10px;margin:12px 0 0!important;padding:12px!important;border:1px solid #2b2e39;border-radius:6px;background:#0d0f14}
       .peer-status-form label{margin:0 0 9px!important}.peer-status-form .dialog-note{grid-column:1/-1;margin:0}.peer-status-form .secondary-button{margin-bottom:9px}
@@ -152,11 +152,27 @@
     <dialog id="device-manager-dialog" class="dialog device-dialog">
       <div class="device-dialog-content" id="device-manager-view">
         <div class="dialog-top"><div><div class="eyebrow">УПРАВЛЕНИЕ ДОСТУПОМ</div><h2 id="device-server-title">Устройства сервера</h2></div><button class="close-button" id="close-device-manager" type="button" aria-label="Закрыть">×</button></div>
+        <details id="phone-pair">
+          <summary>Привязать iPhone к НЕОСЬ</summary>
+          <form id="phone-form">
+            <label>Название iPhone<input name="label" required maxlength="60" placeholder="iPhone Сергея"></label>
+            <div class="form-row">
+              <label>Имя владельца<input name="ownerName" required maxlength="80"></label>
+              <label>Email владельца<input type="email" name="ownerEmail" required maxlength="254"></label>
+            </div>
+            <button type="submit" class="secondary-button">Получить код</button>
+            <output id="phone-code" aria-live="polite"></output>
+            <p>Код действует 10 минут. На iPhone откройте НЕОСЬ → Профили → Привязать iPhone. После ввода нажмите «Обновить» ниже.</p>
+            <button type="button" class="text-action" id="cancel-code" hidden>Отменить код</button>
+          </form>
+        </details>
+        <div id="phone-message" role="status"></div>
         <form id="device-form">
           <label>Тип подключения
             <select name="deviceType">
               <optgroup label="WireGuard">
                 <option value="mobile">Телефон · WireGuard</option>
+                <option value="iphone">НЕОСЬ · Отправить на iPhone</option>
                 <option value="router">Keenetic · WireGuard</option>
               </optgroup>
               <optgroup label="AmneziaWG 3.1">
@@ -164,6 +180,11 @@
                 <option value="awg-router">Keenetic · AmneziaWG</option>
               </optgroup>
             </select></label>
+          <div id="phone-target" hidden>
+            <label>Привязанный iPhone<select name="phoneId" disabled required><option value="">Выберите iPhone</option></select></label>
+            <button type="button" class="secondary-button" id="phone-refresh">Обновить</button>
+            <button type="button" class="text-action" id="phone-remove">Отвязать</button>
+          </div>
           <label class="router-lan-subnet-field" hidden>Локальная подсеть Keenetic
             <input name="routerLanSubnet" type="text" value="192.168.1.0/24" maxlength="18" placeholder="192.168.1.0/24" autocomplete="off" />
           </label>
@@ -219,6 +240,6 @@
       </form>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script src="./app.js?v=auto31" defer></script>
+    <script src="./app.js?v=phone1" defer></script>
   </body>
 </html>

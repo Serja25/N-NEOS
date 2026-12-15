@@ -168,7 +168,10 @@ class VPNService {
   }
 
   /// Validates and securely saves a WireGuard Quick configuration.
-  static Future<VPNServer> importProfile(String profile) async {
+  static Future<VPNServer> importProfile(
+    String profile, {
+    bool fromPanel = false,
+  }) async {
     WireGuardConfig.parse(profile);
     final server = _serverFromProfile(profile);
     if (server.endpoint.isEmpty || server.publicKey.isEmpty) {
@@ -182,9 +185,22 @@ class VPNService {
       _publish(VPNStatus.disconnected);
     }
 
+    if (fromPanel) {
+      final old = await _storage.read(key: _profileKey);
+      if (await _storage.read(key: 'neos_saved_qr_v1') == null) {
+        await _storage.write(key: 'neos_saved_qr_v1', value: old ?? '');
+      }
+    } else {
+      await _storage.write(key: 'neos_saved_qr_v1', value: profile.trim());
+    }
     // Keep the original text so optional WireGuard fields are preserved.
     await _storage.write(key: _profileKey, value: profile.trim());
     return server;
+  }
+
+  static Future<String?> savedQr() async {
+    final qr = await _storage.read(key: 'neos_saved_qr_v1');
+    return qr == null || qr.isEmpty ? null : qr;
   }
 
   static Future<bool> hasProfile() async =>
@@ -193,6 +209,7 @@ class VPNService {
   static Future<void> removeProfile() async {
     if (_lastStatus == VPNStatus.connected) await _tunnel.stop();
     await _storage.delete(key: _profileKey);
+    await _storage.delete(key: 'neos_saved_qr_v1');
     _publish(VPNStatus.disconnected);
   }
 

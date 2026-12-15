@@ -33,3 +33,13 @@ html{font-size:16px}html,body{font-family:var(--sans)}
 #server-dialog{width:min(580px,calc(100% - 28px));max-height:92dvh;overflow:auto}
 #server-form .form-row>*{min-width:0}#server-form select{min-width:0;width:100%}#server-form .dialog-actions{flex-wrap:wrap}
 @media(max-width:540px){#server-form .form-row{grid-template-columns:1fr;gap:0}}
+
+#phone-pair{background:#12141e;border:1px solid #39304b;border-radius:10px;padding:14px;color:#c5c7d7;font-size:13px;line-height:1.55}
+#phone-pair summary{cursor:pointer;color:#c89aff;font-weight:600}
+#phone-pair form{padding:0}
+#phone-code:not(:empty){display:block;font:600 21px var(--mono);letter-spacing:.08em;color:var(--cyan);margin:16px 0;user-select:all}
+#phone-message:not(:empty){color:#a1e9fa;padding:12px 0;font-size:14px;line-height:1.5}
+#device-manager-view [hidden]{display:none!important}
+#phone-target select{max-width:100%;min-width:0}
+#phone-target label{grid-template-columns:minmax(0,1fr)}
+#phone-target .text-action,#phone-pair .text-action{font-size:13px}

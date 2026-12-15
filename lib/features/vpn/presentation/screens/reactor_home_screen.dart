@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:neos/core/theme/app_theme.dart';
 
 import '../../data/vpn_service.dart';
+import '../../data/phone_profiles.dart';
+import 'phone_profiles_screen.dart';
 import '../bloc/vpn_bloc.dart';
 import 'reactor_painters.dart';
 import 'server_map_screen.dart';
@@ -21,7 +23,61 @@ class ReactorHomeScreen extends StatefulWidget {
 }
 
 class _ReactorHomeScreenState extends State<ReactorHomeScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  final _inbox = PhoneProfiles();
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_syncPhone());
+  }
+
+  Future<void> _syncPhone() async {
+    if (_inbox.busy) return;
+    await _inbox.sync();
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    if (_inbox.hasNewProfiles) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Доступны профили НЕОСЬ'),
+          action: SnackBarAction(label: 'Открыть', onPressed: _openProfiles),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openProfiles() async {
+    unawaited(_syncPhone());
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => PhoneProfilesScreen(inbox: _inbox)),
+    );
+    if (!mounted || result == null) return;
+    final state = context.read<VPNBloc>().state;
+    if (state.isConnected || state.isConnecting) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Сначала отключите VPN для смены профиля.'),
+        ),
+      );
+      return;
+    }
+    if (result == 'scan') return _scanServerProfile();
+    try {
+      final server = await VPNService.importProfile(result, fromPanel: true);
+      if (!mounted) return;
+      context.read<VPNBloc>().add(VPNProfileImported(server));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Профиль выбран. Нажмите «Активировать защиту».'),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось выбрать профиль.')),
+        );
+    }
+  }
+
   late final AnimationController _reactorController;
   late final AnimationController _pulseController;
   late final AnimationController _particleController;
@@ -34,6 +90,8 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_syncPhone());
     _reactorController = AnimationController(
       duration: const Duration(seconds: 8),
       vsync: this,
@@ -62,6 +120,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _reactorController.dispose();
     _pulseController.dispose();
     _particleController.dispose();
@@ -76,7 +135,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       context.read<VPNBloc>().add(VPNDisconnect());
     } else if (!state.isConnecting) {
       if (state.selectedServer == null) {
-        _scanServerProfile();
+        _openProfiles();
       } else {
         _triggerConnectionAnimation();
         context.read<VPNBloc>().add(VPNConnect());
@@ -459,7 +518,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
             _buildStatusIndicator(state, neos),
 
             // Текущий сервер
-            _buildServerSelector(state, neos),
+            Flexible(child: _buildServerSelector(state, neos)),
           ],
         ),
       ),
@@ -566,10 +625,12 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   }
 
   Widget _buildServerSelector(VPNState state, NeosTheme neos) {
-    final server = state.currentServer ?? state.selectedServer;
+    final server = state.isConnected
+        ? state.currentServer ?? state.selectedServer
+        : state.selectedServer;
 
     return GestureDetector(
-      onTap: _scanServerProfile,
+      onTap: _openProfiles,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 300),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -590,33 +651,26 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             if (server != null) ...[
-              Text(
-                server.flagEmoji,
-                style: const TextStyle(fontSize: 18),
-              ),
+              Text('☰', style: const TextStyle(fontSize: 18)),
               const SizedBox(width: 8),
-              Text(
-                server.endpoint.isEmpty
-                    ? server.name
-                    : 'QR  ${server.endpoint}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: neos.coldSilver,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: 'SpaceGrotesk',
+              Flexible(
+                child: Text(
+                  server.endpoint.isEmpty ? server.name : server.endpoint,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: neos.coldSilver,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: 'SpaceGrotesk',
+                  ),
                 ),
               ),
             ] else ...[
-              Icon(
-                Icons.location_on_outlined,
-                color: neos.iceBlue,
-                size: 18,
-              ),
+              Icon(Icons.location_on_outlined, color: neos.iceBlue, size: 18),
               const SizedBox(width: 8),
               Text(
-                'СКАНИРОВАТЬ QR',
+                'ПРОФИЛИ',
                 style: TextStyle(
                   color: neos.iceBlue,
                   fontSize: 13,
@@ -701,7 +755,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       buttonColor = neos.electricPurple;
       mainText = 'АКТИВИРОВАТЬ ЗАЩИТУ';
       subText = state.selectedServer == null
-          ? 'СНАЧАЛА СЧИТАЙТЕ QR-КОД СЕРВЕРА'
+          ? 'ВЫБЕРИТЕ ПРОФИЛЬ ИЛИ QR-КОД'
           : 'НАЖМИТЕ ДЛЯ ПОДКЛЮЧЕНИЯ';
       shadows = [
         BoxShadow(
@@ -819,7 +873,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           TextButton(
             onPressed: () {
               if (state.selectedServer == null) {
-                _scanServerProfile();
+                _openProfiles();
               } else {
                 context.read<VPNBloc>().add(VPNConnect());
               }

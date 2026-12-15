@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import express from 'express';
+import Database from 'better-sqlite3';
+import {installPhones} from './provision/phones.mjs';
+
+test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
+  const db=new Database(':memory:');
+  db.pragma('foreign_keys=ON');
+  db.exec(`CREATE TABLE servers(id TEXT PRIMARY KEY,name TEXT);
+    INSERT INTO servers VALUES('a','server');
+    CREATE TABLE wireguard_peers(id TEXT PRIMARY KEY,name TEXT,server_id TEXT,address TEXT,status TEXT,created_at TEXT);
+    INSERT INTO wireguard_peers VALUES('p','profile','a','10.77.0.2','active','now');`);
+  const app=express();
+  app.use(express.json());
+  const admin=(req,res,next)=>req.get('authorization')==='Bearer admin'?next():res.sendStatus(401);
+  const api=installPhones(app,db,admin,()=>true,()=>({ownerName:'Test',ownerEmail:'test@example.org'}));
+  const listener=app.listen(0,'127.0.0.1');
+  t.after(()=>{ listener.close(); db.close(); });
+  await new Promise(resolve=>listener.once('listening',resolve));
+  async function request(route,token,body,status=200,method=body?'POST':'GET'){
+    const res=await fetch('http://127.0.0.1:'+listener.address().port+'/api/'+route,{
+      method,headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify(body)});
+    const text=await res.text();
+    assert.equal(res.status,status,text);
+    return res.ok?JSON.parse(text).data:null;
+  }
+  const invite=()=>request('admin/phones','admin',{label:'Test'},201);
+  const create=code=>({code,token:randomBytes(32).toString('base64url'),publicKeys:Array.from({length:8},()=>randomBytes(32).toString('base64'))});
+  const claim=(phone,status)=>request('v1/phones/pair','',phone,status);
+  const list=phone=>request('v1/phones/profiles',phone.token);
+  const ack=phone=>request('v1/phones/received',phone.token,{ids:['p']});
+  await request('admin/phones','none',undefined,401);
+  const expired=await invite();
+  db.prepare('UPDATE phones SET expires=0 WHERE id=?').run(expired.id);
+  await claim(create(expired.code),403);
+  const first=await invite(),second=await invite();
+  const a=create(first.code),b=create(second.code);
+  await claim(a); await claim(a); await claim(create(first.code),403); await claim(b);
+  await request('v1/phones/profiles','admin',undefined,401);
+  await request('admin/phones',a.token,undefined,401);
+  const phones=await request('admin/phones','admin');
+  assert.equal(phones.length,2);
+  assert(!JSON.stringify(phones).includes(a.token));
+  const pub=api.nextKey(first.id);
+  api.assign({id:'p',publicKey:pub},api.recipient(first.id),{endpoint:'example.org:51820',wg_public_key:randomBytes(32).toString('base64')});
+  assert.notEqual(api.nextKey(first.id),pub);
+  assert.equal((await list(a)).profiles[0].pub,pub);
+  assert.deepEqual((await list(b)).profiles,[]);
+  await ack(b);
+  assert.equal(api.status('p').received,null);
+  await ack(a);
+  assert(api.status('p').received>0);
+  await request('admin/phones/'+first.id,'admin',undefined,409,'DELETE');
+  db.exec("UPDATE wireguard_peers SET status='revoked'");
+  assert.deepEqual((await list(a)).profiles,[]);
+  await request('admin/phones/'+first.id,'admin',undefined,200,'DELETE');
+  await request('v1/phones/profiles',a.token,undefined,401);
+});

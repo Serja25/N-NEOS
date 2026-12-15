@@ -624,13 +624,88 @@ document.querySelector('#servers-table').addEventListener('click', async (event)
   }
 });
 
+const phoneForm = document.querySelector('#phone-form');
+const deviceForm = document.querySelector('#device-form');
+const phoneSelect = deviceForm.elements.phoneId;
+const phoneMessage = document.querySelector('#phone-message');
+const phoneCode = document.querySelector('#phone-code');
+const cancelCode = document.querySelector('#cancel-code');
+let pendingPhone;
+let codeTimer;
+function clearPairCode() {
+  clearTimeout(codeTimer);
+  phoneCode.textContent = '';
+  pendingPhone = null;
+  cancelCode.hidden = true;
+}
+async function refreshPhones() {
+  try {
+    const phones = await apiRequest('/admin/phones');
+    const previous = phoneSelect.value;
+    phoneSelect.replaceChildren(new Option(phones.length ? 'Выберите iPhone' : 'Сначала привяжите iPhone', ''));
+    for (const phone of phones) {
+      const option = new Option(`${phone.label} · ${phone.email} · ${phone.id.slice(0,6)}`,phone.id);
+      phoneSelect.add(option);
+    }
+    if (phones.some(p => p.id === pendingPhone)) {
+      phoneSelect.value = pendingPhone;
+      clearPairCode();
+      document.querySelector('#phone-pair').open = false;
+      phoneMessage.textContent = 'iPhone привязан. Укажите название профиля и нажмите «Отправить».';
+    } else if (phones.some(p => p.id === previous)) phoneSelect.value = previous;
+  } catch (e) { phoneMessage.textContent = e.message; }
+}
+phoneForm.addEventListener('submit',async event => {
+  event.preventDefault();
+  const button = phoneForm.querySelector('button[type=submit]');
+  button.disabled = true;
+  try {
+    const result = await apiRequest('/admin/phones',{method:'POST',body:Object.fromEntries(new FormData(phoneForm))});
+    clearPairCode();
+    pendingPhone = result.id;
+    phoneCode.textContent = result.code.match(/.{4}/g).join(' ');
+    cancelCode.hidden = false;
+    codeTimer = setTimeout(clearPairCode,600000);
+    deviceForm.elements.deviceType.value='iphone';
+    updateDeviceTypeCopy();
+  } catch (e) { phoneMessage.textContent=e.message; }
+  finally {button.disabled=false;}
+});
+document.querySelector('#phone-refresh').onclick = refreshPhones;
+cancelCode.onclick = async () => {
+  try {
+    await apiRequest('/admin/phones/'+encodeURIComponent(pendingPhone),{method:'DELETE'});
+    clearPairCode();
+    await refreshPhones();
+  } catch (e) {phoneMessage.textContent=e.message;}
+};
+document.querySelector('#phone-remove').onclick = async () => {
+  if (!phoneSelect.value || !confirm('Отвязать '+phoneSelect.selectedOptions[0].text+'?')) return;
+  try {
+    await apiRequest('/admin/phones/'+encodeURIComponent(phoneSelect.value),{method:'DELETE'});
+    phoneMessage.textContent='iPhone отвязан.';
+    await refreshPhones();
+  } catch (e) {phoneMessage.textContent=e.message;}
+};
 function updateDeviceTypeCopy() {
   const form = document.querySelector('#device-form');
   const isRouter = form.elements.deviceType.value === 'router';
+  const air = form.elements.deviceType.value === 'iphone';
+  document.querySelector('#phone-target').hidden = !air;
+  phoneSelect.disabled = !air;
+  form.elements.ownerName.closest('.form-row').hidden = air;
+  form.elements.ownerName.disabled = form.elements.ownerEmail.disabled = air;
+  form.querySelector('[type=submit]').textContent = air ? 'Отправить' : 'Создать профиль';
+  phoneMessage.textContent = '';
   const subnetField = form.querySelector('.router-lan-subnet-field');
   subnetField.hidden = !isRouter;
   subnetField.querySelector('input').required = isRouter;
   subnetField.querySelector('input').disabled = !isRouter;
+  if (air) {
+    document.querySelector('#device-type-note').textContent = 'Профиль WireGuard появится при открытии НЕОСЬ. Закрытый ключ остаётся на телефоне. SSH-пароль нужен для создания профиля на VPS.';
+    refreshPhones();
+    return;
+  }
   if (form.elements.deviceType.value.startsWith('awg-')) {
     document.querySelector('#device-type-note').textContent = form.elements.deviceType.value === 'awg-router'
       ? 'Отдельный профиль .conf для KeeneticOS 5.2. На VPS нужен работающий AmneziaWG 3.1. Локальную подсеть указывать не нужно.'
@@ -662,7 +737,7 @@ async function refreshDeviceList() {
     const revokeAction = peer.status === 'active' || (peer.protocol === 'awg' && peer.status === 'pending')
       ? `<button class="text-action revoke-device" type="button" data-id="${escapeHtml(peer.id)}">Отозвать</button>`
       : '<span class="device-revoked">ОТОЗВАНО</span>';
-    const profileKind = peer.protocol === 'awg' ? (peer.device_type === 'router' ? 'Keenetic · AmneziaWG' : 'QR · AmneziaWG') : peer.device_type === 'router' ? 'Keenetic · WireGuard' : peer.source === 'qr' ? 'QR-профиль' : 'профиль';
+    const profileKind = peer.source === 'iphone' ? 'НЕОСЬ · ' + escapeHtml(peer.delivery?.label || 'iPhone') + (peer.status === 'active' ? (peer.delivery?.received ? ' · получен' : ' · ожидает получения') : '') : peer.protocol === 'awg' ? (peer.device_type === 'router' ? 'Keenetic · AmneziaWG' : 'QR · AmneziaWG') : peer.device_type === 'router' ? 'Keenetic · WireGuard' : peer.source === 'qr' ? 'QR-профиль' : 'профиль';
     return `<div class="device-row"><div><strong>${escapeHtml(peer.name)}</strong><small>${escapeHtml(peer.address)} · ${profileKind} · ${peer.status === 'active' ? 'активен' : peer.status === 'pending' ? 'создание не завершено' : 'отозван'}</small><small class="peer-owner">${escapeHtml(ownerLine)}</small><small class="peer-connection ${peer.connection_state === 'recent' ? 'is-connected' : ''}">${escapeHtml(stateLabel[peer.connection_state] || stateLabel.unknown)}${escapeHtml(handshakeTime)}</small></div><div class="device-row-actions">${ownerAction}${revokeAction}</div></div>`;
   }).join('') : '<div class="device-empty">Профилей пока нет. Создайте первое устройство выше.</div>';
 }
@@ -675,6 +750,7 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
   const body = {
     name: form.elements.name.value.trim(),
     deviceType: form.elements.deviceType.value,
+    phoneId: phoneSelect.value,
     routerLanSubnet: form.elements.routerLanSubnet.value.trim(),
     ownerName: form.elements.ownerName.value.trim(),
     ownerEmail: form.elements.ownerEmail.value.trim(),
@@ -683,6 +759,13 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
   submit.disabled = true;
   try {
     const result = await apiRequest(`/admin/servers/${encodeURIComponent(activeDeviceServer.id)}/peers`, { method: 'POST', body });
+    if (result.peer.source === 'iphone') {
+      phoneMessage.textContent = 'Профиль отправлен. Откройте НЕОСЬ на iPhone.';
+      form.elements.name.value = '';
+      refreshDeviceList().catch(() => {});
+      loadLiveData().catch(() => {});
+      return;
+    }
     const isRouter = result.peer.deviceType === 'router';
     generatedProfile = { name: result.peer.name, config: result.config };
     document.querySelector('#profile-device-title').textContent = result.peer.name;
@@ -703,7 +786,7 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
     document.querySelector('#device-profile-view').hidden = false;
     loadLiveData().catch(() => {});
   } catch (error) {
-    showToast(error.message || 'Не удалось создать профиль устройства.');
+    phoneMessage.textContent = error.message || 'Не удалось создать профиль устройства.';
   } finally {
     form.elements.password.value = '';
     submit.disabled = false;
@@ -827,6 +910,10 @@ function closeDeviceManager() {
 document.querySelector('#close-device-manager').addEventListener('click', closeDeviceManager);
 document.querySelector('#close-profile-view').addEventListener('click', closeDeviceManager);
 document.querySelector('#device-manager-dialog').addEventListener('close', () => {
+  clearPairCode();
+  phoneForm.reset();
+  document.querySelector('#phone-pair').open = false;
+  phoneSelect.replaceChildren(new Option('Выберите iPhone',''));
   generatedProfile = null;
   document.querySelector('#profile-qr').removeAttribute('src');
   document.querySelector('#profile-qr').hidden = false;
