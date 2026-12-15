@@ -47,8 +47,10 @@ function readServerDraft() {
 
 function writeServerDraft(formElement) {
   const form = new FormData(formElement);
-  const fields = ['name', 'country', 'code', 'endpoint', 'load', 'ping', 'host', 'sshPort', 'wgPort', 'username'];
+  const fields = ['name', 'country', 'code', 'endpoint', 'load', 'ping', 'host', 'sshPort', 'wgPort', 'username', 'installMode', 'portMode', 'awgPort'];
   const draft = Object.fromEntries(fields.map((field) => [field, String(form.get(field) ?? '')]));
+  draft.wgPort = formElement.elements.wgPort.value;
+  draft.awgPort = formElement.elements.awgPort.value;
   localStorage.setItem(SERVER_DRAFT_KEY, JSON.stringify(draft));
 }
 
@@ -119,7 +121,7 @@ function updateEnvironment() {
   document.querySelector('#security-auth-tag').classList.toggle('good-tag', liveMode);
   document.querySelector('#security-auth-tag').classList.toggle('warn', !liveMode);
   document.querySelector('#server-mode-note').lastChild.textContent = liveMode
-    ? 'Live-режим проверяет SSH-отпечаток и устанавливает WireGuard на поддерживаемую чистую Ubuntu/Debian. Пароль не сохраняется.'
+    ? 'Для нового VPS доступна автоматическая установка WireGuard и AmneziaWG 3.1. Пароль не сохраняется.'
     : 'Демо-записи не создают VPN-туннели. Для настройки настоящего VPS подключите защищённый API.';
   updateServerFormMode();
 }
@@ -136,11 +138,32 @@ function updateServerFormMode() {
   formElement.elements.host.required = liveMode;
   formElement.elements.username.required = liveMode;
   formElement.elements.password.required = liveMode;
-  document.querySelector('#save-server').textContent = liveMode ? 'Установить WireGuard' : 'Сохранить узел';
+  document.querySelector('#save-server').textContent = liveMode ? 'Настроить VPS' : 'Сохранить узел';
   document.querySelector('#server-dialog-note').textContent = liveMode
     ? 'Поддерживаются чистые Ubuntu 22.04/24.04 и Debian 12/13. После установки откройте указанный UDP-порт в панели VPS-провайдера. Пароль используется один раз и стирается после запроса.'
     : 'В демо-режиме запись останется только в браузере и не настроит VPN-сервер.';
+  updateVpnOptions();
   updateProvisionButton();
+}
+
+let installingVpn = false;
+function updateVpnOptions() {
+  const form = document.querySelector('#server-form');
+  const dual = form.elements.installMode.value === 'both';
+  const manual = liveMode && form.elements.portMode.value === 'manual';
+  document.querySelector('#vpn-port-fields').hidden = !manual;
+  document.querySelector('#awg-port-field').hidden = !dual;
+  form.elements.wgPort.required = manual;
+  form.elements.wgPort.disabled = !manual;
+  form.elements.awgPort.required = manual && dual;
+  form.elements.awgPort.disabled = !manual || !dual;
+  if (!liveMode || installingVpn) return;
+  const ports = manual ? 'Проверьте выбранные UDP-порты.' :
+    'WG 28761' + (dual ? ' · AWG 5858' : '') + '. Занятые порты заменим свободными.';
+  document.querySelector('#server-dialog-note').textContent =
+    'Для чистого VPS с Ubuntu 22.04/24.04 или Debian 12/13. ' + ports +
+    (dual ? ' Требуется TUN. На серверах с контейнерами установка остановится.' : '') +
+    ' SSH-пароль в базе не хранится.';
 }
 
 function updateProvisionButton() {
@@ -149,7 +172,7 @@ function updateProvisionButton() {
   const formElement = document.querySelector('#server-form');
   const fingerprintConfirmed = Boolean(formElement.elements.fingerprintConfirmed?.checked);
   const installConfirmed = Boolean(formElement.elements.installConfirmed?.checked);
-  button.disabled = liveMode && !(sshFingerprint && fingerprintConfirmed && installConfirmed);
+  button.disabled = installingVpn || liveMode && !(sshFingerprint && fingerprintConfirmed && installConfirmed);
 }
 
 async function loadLiveData() {
@@ -201,7 +224,7 @@ function serverRow(server, overview = false) {
   return `<tr>
     <td><span class="server-name"><span class="server-glyph">⌖</span><span>${escapeHtml(server.name)}<small class="server-id">${escapeHtml(server.id)}</small></span></span></td>
     <td>${escapeHtml(server.country)} <span class="country-code">${escapeHtml(server.code)}</span></td>
-    ${overview ? '' : `<td class="table-muted">${escapeHtml(server.endpoint)}</td>`}
+    ${overview ? '' : `<td class="table-muted">${escapeHtml(server.endpoint)}${server.awg_port ? '<br>AWG · UDP '+escapeHtml(String(server.awg_port)) : ''}</td>`}
     <td>${statusPill(server.provisioned_at ? 'configured' : server.status)}</td>
     <td><span class="load-cell"><span class="load-bar"><i style="width:${load}%"></i></span>${load}%</span></td>
     <td class="table-muted">${server.ping == null ? '—' : `${escapeHtml(server.ping)} мс`}</td>
@@ -379,13 +402,14 @@ document.querySelector('#add-server').addEventListener('click', () => {
   updateServerFormMode();
   const draft = readServerDraft();
   if (draft) {
-    for (const field of ['name', 'country', 'code', 'endpoint', 'load', 'ping', 'host', 'sshPort', 'wgPort', 'username']) {
+    for (const field of ['name', 'country', 'code', 'endpoint', 'load', 'ping', 'host', 'sshPort', 'wgPort', 'username', 'installMode', 'portMode', 'awgPort']) {
       if (draft[field] !== undefined && formElement.elements[field]) formElement.elements[field].value = draft[field];
     }
     document.querySelector('#server-draft-status').hidden = false;
   } else {
     document.querySelector('#server-draft-status').hidden = true;
   }
+  updateVpnOptions();
   document.querySelector('#server-dialog').showModal();
 });
 
@@ -406,6 +430,13 @@ document.querySelector('#clear-server-draft').addEventListener('click', () => {
   showToast('Черновик удалён.');
 });
 
+for (const name of ['installMode','portMode','wgPort','awgPort']) {
+  document.querySelector('#server-form').elements[name].addEventListener('change', () => {
+    document.querySelector('#server-form').elements.installConfirmed.checked = false;
+    updateVpnOptions();
+    updateProvisionButton();
+  });
+}
 document.querySelector('#server-form').elements.host.addEventListener('input', () => {
   sshFingerprint = null;
   document.querySelector('#ssh-probe-result').textContent = '';
@@ -462,29 +493,45 @@ document.querySelector('#server-form').addEventListener('submit', async (event) 
       showToast('Сначала проверьте SSH, сверьте отпечаток и подтвердите установку.');
       return;
     }
+    if (installingVpn) return;
     const payload = {
+      installMode: form.get('installMode'),
+      portMode: form.get('portMode'),
+      awgPort: Number(form.get('awgPort')) || 5858,
       name: String(form.get('name')).trim(),
       country: String(form.get('country')).trim(),
       code: String(form.get('code')).trim().toUpperCase(),
       host: String(form.get('host')).trim(),
       sshPort: Number(form.get('sshPort')) || 22,
-      wgPort: Number(form.get('wgPort')) || 51820,
+      wgPort: Number(form.get('wgPort')) || 28761,
       username: String(form.get('username')).trim(),
       password: String(form.get('password') || ''),
       fingerprint: sshFingerprint,
     };
     form.delete('password');
+    installingVpn = true;
     document.querySelector('#save-server').disabled = true;
+    document.querySelector('#add-server').disabled = true;
+    const locked = [...formElement.elements].filter(el => !el.disabled && el.id !== 'close-server-dialog' && el.id !== 'cancel-server');
+    locked.forEach(el => { el.disabled = true; });
+    const note = document.querySelector('#server-dialog-note');
+    note.textContent = 'Устанавливаем VPN и проверяем запуск. Это может занять несколько минут. Закрытие окна не остановит установку.';
+    formElement.elements.password.value = '';
     try {
-      await apiRequest('/admin/servers/provision', { method: 'POST', body: payload });
-      await loadLiveData();
+      const installed = await apiRequest('/admin/servers/provision', { method: 'POST', body: payload });
+      const opened = [installed.wg_port, installed.awg_port].filter(Boolean).join(', ');
+      const refreshed = await loadLiveData().then(() => true, () => false);
       clearServerDraft();
       document.querySelector('#server-dialog').close();
       formElement.reset();
-      showToast('WireGuard установлен. Проверьте и откройте UDP-порт в панели VPS-провайдера.');
+      showToast('VPN запущен. Разрешите у провайдера UDP ' + opened + '.' + (refreshed ? '' : ' Обновите список серверов.'));
     } catch (error) {
-      showToast(error.message || 'Не удалось настроить VPS.');
+      note.textContent = error.message || 'Не удалось настроить VPS.';
+      showToast(note.textContent);
     } finally {
+      locked.forEach(el => { el.disabled = false; });
+      installingVpn = false;
+      document.querySelector('#add-server').disabled = false;
       payload.password = '';
       formElement.elements.password.value = '';
       updateProvisionButton();
@@ -583,6 +630,13 @@ function updateDeviceTypeCopy() {
   const subnetField = form.querySelector('.router-lan-subnet-field');
   subnetField.hidden = !isRouter;
   subnetField.querySelector('input').required = isRouter;
+  subnetField.querySelector('input').disabled = !isRouter;
+  if (form.elements.deviceType.value.startsWith('awg-')) {
+    document.querySelector('#device-type-note').textContent = form.elements.deviceType.value === 'awg-router'
+      ? 'Отдельный профиль .conf для KeeneticOS 5.2. На VPS нужен работающий AmneziaWG 3.1. Локальную подсеть указывать не нужно.'
+      : 'Панель выдаст личный QR-код для AmneziaVPN и файл .conf. На VPS нужен работающий AmneziaWG 3.1.';
+    return;
+  }
   document.querySelector('#device-type-note').textContent = isRouter
     ? 'Укажите локальную подсеть Keenetic в формате 192.168.1.0/24. VPS добавит её в AllowedIPs и настроит обратный маршрут. Профиль роутера будет создан с MTU 1280 и полным IPv4-маршрутом через туннель. После создания скачайте .conf и импортируйте его в Keenetic: «Другие подключения» → «WireGuard» → «Импорт из файла». IPv6 через этот VPS не идёт. Приватный ключ показывается один раз.'
     : 'Укажите того, кому выдаёте QR-профиль. Если аккаунта с таким email ещё нет, он появится в списке пользователей как «Ожидает регистрации». При регистрации в НЕОСЬ нужно использовать этот же email. SSH-пароль нужен только для этой операции; приватный ключ показывается один раз.';
@@ -605,11 +659,11 @@ async function refreshDeviceList() {
     const ownerAction = peer.status === 'active' && !peer.user_email
       ? `<button class="text-action assign-peer-owner" type="button" data-id="${escapeHtml(peer.id)}">Назначить владельца</button>`
       : '';
-    const revokeAction = peer.status === 'active'
+    const revokeAction = peer.status === 'active' || (peer.protocol === 'awg' && peer.status === 'pending')
       ? `<button class="text-action revoke-device" type="button" data-id="${escapeHtml(peer.id)}">Отозвать</button>`
       : '<span class="device-revoked">ОТОЗВАНО</span>';
-    const profileKind = peer.device_type === 'router' ? 'Keenetic · WireGuard' : peer.source === 'qr' ? 'QR-профиль' : 'профиль';
-    return `<div class="device-row"><div><strong>${escapeHtml(peer.name)}</strong><small>${escapeHtml(peer.address)} · ${profileKind} · ${peer.status === 'active' ? 'активен' : 'отозван'}</small><small class="peer-owner">${escapeHtml(ownerLine)}</small><small class="peer-connection ${peer.connection_state === 'recent' ? 'is-connected' : ''}">${escapeHtml(stateLabel[peer.connection_state] || stateLabel.unknown)}${escapeHtml(handshakeTime)}</small></div><div class="device-row-actions">${ownerAction}${revokeAction}</div></div>`;
+    const profileKind = peer.protocol === 'awg' ? (peer.device_type === 'router' ? 'Keenetic · AmneziaWG' : 'QR · AmneziaWG') : peer.device_type === 'router' ? 'Keenetic · WireGuard' : peer.source === 'qr' ? 'QR-профиль' : 'профиль';
+    return `<div class="device-row"><div><strong>${escapeHtml(peer.name)}</strong><small>${escapeHtml(peer.address)} · ${profileKind} · ${peer.status === 'active' ? 'активен' : peer.status === 'pending' ? 'создание не завершено' : 'отозван'}</small><small class="peer-owner">${escapeHtml(ownerLine)}</small><small class="peer-connection ${peer.connection_state === 'recent' ? 'is-connected' : ''}">${escapeHtml(stateLabel[peer.connection_state] || stateLabel.unknown)}${escapeHtml(handshakeTime)}</small></div><div class="device-row-actions">${ownerAction}${revokeAction}</div></div>`;
   }).join('') : '<div class="device-empty">Профилей пока нет. Создайте первое устройство выше.</div>';
 }
 
@@ -637,7 +691,10 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
     profileQr.style.display = isRouter ? 'none' : 'block';
     if (isRouter) profileQr.removeAttribute('src');
     else profileQr.src = result.qrDataUrl;
-    document.querySelector('#profile-instructions').textContent = isRouter
+    document.querySelector('#profile-instructions').textContent = result.peer.protocol === 'awg'
+      ? (isRouter ? 'Скачайте файл .conf и импортируйте в Keenetic через «Интернет → Другие подключения → Загрузить из файла». Сохраните файл сейчас.'
+        : 'Откройте AmneziaVPN → «+» → сканирование QR-кода. Сохраните профиль сейчас. Он предназначен для одного устройства.')
+      : isRouter
       ? `Профиль Keenetic готов для подсети ${result.peer.routerLanSubnet}. В нём задан MTU 1280 и весь IPv4-трафик направляется в туннель. Скачайте .conf и импортируйте его в Keenetic: «Другие подключения» → «WireGuard» → «Импорт из файла», затем включите соединение. Серверный пир и обратный маршрут для этой подсети уже добавлены на VPS; IPv6 через этот VPS не идёт.`
       : 'Секретный ключ показан один раз. Отсканируйте QR-код WireGuard на телефоне или скачайте файл конфигурации и сохраните его в безопасном месте.';
     document.querySelector('#download-profile').textContent = isRouter ? 'Скачать .conf для Keenetic' : 'Скачать .conf';
@@ -669,7 +726,7 @@ document.querySelector('#peer-status-form').addEventListener('submit', async (ev
     listedPeers = peers;
     await refreshDeviceList();
     await loadLiveData();
-    showToast('Статус обновлён по последнему handshake WireGuard.');
+    showToast('Статусы VPN обновлены.');
   } catch (error) {
     showToast(error.message || 'Не удалось проверить подключения.');
   } finally {
@@ -778,6 +835,7 @@ document.querySelector('#device-manager-dialog').addEventListener('close', () =>
   document.querySelector('#download-profile').textContent = 'Скачать .conf';
   document.querySelector('#profile-config').value = '';
   document.querySelector('#device-form').reset();
+  updateDeviceTypeCopy();
   document.querySelector('#peer-status-form').reset();
   listedPeers = [];
   activeDeviceServer = null;

@@ -28,3 +28,8 @@ html{font-size:16px}html,body{font-family:var(--sans)}
 .settings-fields input,.dialog input{font-size:13px}.dialog-top h2{font-size:18px}.dialog-note{line-height:1.55}.toast{font-size:12px}
 .device-row strong{font-size:12px}.device-row small,.device-empty{font:10px var(--sans)}.device-revoked{font:9px var(--sans);letter-spacing:normal}.profile-config{font:11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
 .router-lan-subnet-field[hidden]{display:none}
+
+#server-dialog [hidden]{display:none!important}
+#server-dialog{width:min(580px,calc(100% - 28px));max-height:92dvh;overflow:auto}
+#server-form .form-row>*{min-width:0}#server-form select{min-width:0;width:100%}#server-form .dialog-actions{flex-wrap:wrap}
+@media(max-width:540px){#server-form .form-row{grid-template-columns:1fr;gap:0}}

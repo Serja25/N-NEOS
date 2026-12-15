@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#08090d" />
     <title>НЕОСЬ — Панель оператора</title>
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./styles.css?v=auto31" />
     <style>
       .peer-status-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:0 10px;margin:12px 0 0!important;padding:12px!important;border:1px solid #2b2e39;border-radius:6px;background:#0d0f14}
       .peer-status-form label{margin:0 0 9px!important}.peer-status-form .dialog-note{grid-column:1/-1;margin:0}.peer-status-form .secondary-button{margin-bottom:9px}
@@ -114,7 +114,15 @@
         <label>Имя сервера<input name="name" required maxlength="60" placeholder="NEOS · Frankfurt 01" /></label>
         <div class="form-row"><label>Страна<input name="country" required maxlength="40" placeholder="Германия" /></label><label>Код страны<input name="code" required maxlength="2" placeholder="DE" /></label></div>
         <label data-live-only hidden>Публичный IPv4 VPS<input name="host" inputmode="decimal" autocomplete="off" placeholder="IP-адрес из панели VPS-провайдера" /></label>
-        <div class="form-row" data-live-only hidden><label>SSH-порт<input name="sshPort" type="number" min="1" max="65535" value="22" /></label><label>UDP-порт WireGuard<input name="wgPort" type="number" min="1" max="65535" value="51820" /></label></div>
+        <div class="form-row" data-live-only hidden>
+          <label>Установка VPN<select name="installMode"><option value="both">WireGuard + AmneziaWG 3.1</option><option value="wg">Только WireGuard</option></select></label>
+          <label>UDP-порты<select name="portMode"><option value="auto">Автоматически</option><option value="manual">Вручную</option></select></label>
+        </div>
+        <div class="form-row" id="vpn-port-fields" hidden>
+          <label>WireGuard<input name="wgPort" type="number" min="1" max="65535" value="28761" disabled /></label>
+          <label id="awg-port-field">AmneziaWG<input name="awgPort" type="number" min="1" max="65535" value="5858" disabled /></label>
+        </div>
+        <label data-live-only hidden>SSH-порт<input name="sshPort" type="number" min="1" max="65535" value="22" /></label>
         <div class="form-row" data-live-only hidden><label>SSH-пользователь<input name="username" autocomplete="username" value="root" /></label><label>SSH-пароль<input name="password" type="password" autocomplete="new-password" maxlength="200" /></label></div>
         <div class="ssh-probe" id="ssh-probe" data-live-only hidden>
           <button class="secondary-button" id="probe-ssh" type="button">Проверить SSH и получить отпечаток</button>
@@ -123,8 +131,8 @@
         </div>
         <label data-demo-only>Адрес сервера<input name="endpoint" required placeholder="vpn.example.com:51820" /></label>
         <div class="form-row" data-demo-only><label>Загрузка, %<input name="load" type="number" min="0" max="100" value="0" required /></label><label>Пинг, мс<input name="ping" type="number" min="0" placeholder="—" /></label></div>
-        <label class="confirm-check install-confirm" id="install-confirm-wrap" data-live-only hidden><input name="installConfirmed" type="checkbox" /><span>Подтверждаю установку WireGuard и включение IPv4-переадресации на этом VPS. Существующую конфигурацию WireGuard система не перезаписывает.</span></label>
-        <p class="dialog-note" id="server-dialog-note">В демо-режиме запись останется только в браузере и не настроит VPN-сервер.</p>
+        <label class="confirm-check install-confirm" id="install-confirm-wrap" data-live-only hidden><input name="installConfirmed" type="checkbox" /><span>Подтверждаю установку выбранных протоколов и включение переадресации IPv4. Для AmneziaWG будет установлен Docker, если он отсутствует.</span></label>
+        <p role="status" aria-live="polite" class="dialog-note" id="server-dialog-note">В демо-режиме запись останется только в браузере и не настроит VPN-сервер.</p>
         <div class="draft-status" id="server-draft-status" hidden><span>Черновик восстановлен из этого браузера. Пароль SSH нужно ввести заново.</span><button class="text-action" id="clear-server-draft" type="button">Удалить черновик</button></div>
         <div class="dialog-actions"><button class="secondary-button" id="cancel-server" type="button">Отмена</button><button class="secondary-button" id="save-server-draft" type="button">Сохранить черновик</button><button class="primary-button" id="save-server" type="submit">Сохранить узел</button></div>
       </form>
@@ -145,7 +153,17 @@
       <div class="device-dialog-content" id="device-manager-view">
         <div class="dialog-top"><div><div class="eyebrow">УПРАВЛЕНИЕ ДОСТУПОМ</div><h2 id="device-server-title">Устройства сервера</h2></div><button class="close-button" id="close-device-manager" type="button" aria-label="Закрыть">×</button></div>
         <form id="device-form">
-          <label>Тип подключения<select name="deviceType"><option value="mobile">Телефон или планшет</option><option value="router">Роутер Keenetic — WireGuard</option></select></label>
+          <label>Тип подключения
+            <select name="deviceType">
+              <optgroup label="WireGuard">
+                <option value="mobile">Телефон · WireGuard</option>
+                <option value="router">Keenetic · WireGuard</option>
+              </optgroup>
+              <optgroup label="AmneziaWG 3.1">
+                <option value="awg-mobile">Телефон · AmneziaWG</option>
+                <option value="awg-router">Keenetic · AmneziaWG</option>
+              </optgroup>
+            </select></label>
           <label class="router-lan-subnet-field" hidden>Локальная подсеть Keenetic
             <input name="routerLanSubnet" type="text" value="192.168.1.0/24" maxlength="18" placeholder="192.168.1.0/24" autocomplete="off" />
           </label>
@@ -158,7 +176,7 @@
         <form id="peer-status-form" class="peer-status-form">
           <label>SSH-пароль для проверки подключений<input name="password" type="password" required maxlength="200" autocomplete="new-password" /></label>
           <button class="secondary-button" type="submit">Обновить статус</button>
-          <p class="dialog-note">Проверка читает время последнего WireGuard handshake. Свежее рукопожатие подтверждает недавнюю активность; одно сканирование QR не сообщает VPS, кто отсканировал код.</p>
+          <p class="dialog-note">Статус показывает время последнего обмена ключами WireGuard или AmneziaWG. Сканирование QR-кода ещё не означает, что устройство подключилось.</p>
         </form>
         <div class="device-list-head"><div class="eyebrow">УСТРОЙСТВА</div><button class="secondary-button" id="refresh-devices" type="button">Обновить</button></div>
         <div class="device-list" id="device-list"></div>
@@ -166,8 +184,8 @@
       <div class="device-profile-view" id="device-profile-view" hidden>
         <div class="dialog-top"><div><div class="eyebrow">ПРОФИЛЬ СОЗДАН</div><h2 id="profile-device-title">Настройка устройства</h2></div><button class="close-button" id="close-profile-view" type="button" aria-label="Закрыть профиль">×</button></div>
         <p class="dialog-note profile-warning" id="profile-instructions">Секретный ключ показан один раз. Отсканируйте QR-код WireGuard на телефоне или скачайте файл конфигурации и сохраните его в безопасном месте.</p>
-        <img class="profile-qr" id="profile-qr" alt="QR-код конфигурации WireGuard" />
-        <textarea id="profile-config" class="profile-config" readonly spellcheck="false" aria-label="Конфигурация WireGuard"></textarea>
+        <img class="profile-qr" id="profile-qr" alt="QR-код подключения VPN" />
+        <textarea id="profile-config" class="profile-config" readonly spellcheck="false" aria-label="Конфигурация VPN"></textarea>
         <div class="dialog-actions"><button class="secondary-button" id="copy-profile" type="button">Копировать конфигурацию</button><button class="primary-button" id="download-profile" type="button">Скачать .conf</button></div>
       </div>
     </dialog>
@@ -201,6 +219,6 @@
       </form>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script src="./app.js" defer></script>
+    <script src="./app.js?v=auto31" defer></script>
   </body>
 </html>

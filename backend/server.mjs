@@ -1,3 +1,4 @@
+import {awgScript,parseAwg,awgProfile} from './provision/awg.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -124,7 +125,7 @@ db.exec("CREATE UNIQUE INDEX IF NOT EXISTS wireguard_peers_active_address ON wir
 const serverColumns = new Set(db.prepare('PRAGMA table_info(servers)').all().map((column) => column.name));
 for (const [column, definition] of Object.entries({
   ssh_host: 'TEXT', ssh_port: 'INTEGER', ssh_user: 'TEXT', ssh_fingerprint: 'TEXT',
-  wg_interface: 'TEXT', wg_public_key: 'TEXT', wg_port: 'INTEGER', provisioned_at: 'TEXT',
+  wg_interface: 'TEXT', wg_public_key: 'TEXT', wg_port: 'INTEGER', awg_port: 'INTEGER', provisioned_at: 'TEXT',
 })) {
   if (!serverColumns.has(column)) db.exec(`ALTER TABLE servers ADD COLUMN ${column} ${definition}`);
 }
@@ -138,7 +139,7 @@ for (const [column, definition] of Object.entries({
 const peerColumns = new Set(db.prepare('PRAGMA table_info(wireguard_peers)').all().map((column) => column.name));
 for (const [column, definition] of Object.entries({
   user_id: 'TEXT REFERENCES users(id) ON DELETE SET NULL', source: "TEXT NOT NULL DEFAULT 'qr'",
-  router_lan_subnet: 'TEXT',
+  router_lan_subnet: 'TEXT', protocol: "TEXT NOT NULL DEFAULT 'wg' CHECK(protocol IN ('wg','awg'))",
   device_type: "TEXT NOT NULL DEFAULT 'mobile' CHECK(device_type IN ('mobile', 'router'))",
   last_handshake_at: 'TEXT', bytes_received: 'INTEGER NOT NULL DEFAULT 0', bytes_sent: 'INTEGER NOT NULL DEFAULT 0',
 })) {
@@ -319,7 +320,7 @@ function runRemoteCommand(client, command, input = '', timeoutMs = 180000, secre
   });
 }
 
-function provisionWireGuard({ host, sshPort, username, password, fingerprint, wgPort }) {
+function provisionVpn({ host, sshPort, username, password, fingerprint, wgPort, awgPort, autoPorts }) {
   return new Promise((resolve, reject) => {
     const client = new Client();
     let finished = false;
@@ -330,7 +331,7 @@ function provisionWireGuard({ host, sshPort, username, password, fingerprint, wg
       if (error) reject(error);
       else resolve(result);
     };
-    const timeout = setTimeout(() => finish(new Error('SSH-соединение для установки превысило время ожидания.')), 210000);
+    const timeout = setTimeout(() => finish(new Error('SSH-соединение для установки превысило время ожидания.')), 630000);
     timeout.unref();
     client.on('error', (error) => {
       clearTimeout(timeout);
@@ -341,7 +342,10 @@ function provisionWireGuard({ host, sshPort, username, password, fingerprint, wg
         const identity = await runRemoteCommand(client, 'id -u', '', 10000);
         if (identity.code !== 0 || !/^\s*\d+\s*$/.test(identity.stdout)) throw new Error('Не удалось определить права SSH-пользователя.');
         const isRoot = identity.stdout.trim() === '0';
-        const script = fs.readFileSync(installerPath, 'utf8').replace('__WG_PORT__', String(wgPort));
+        const script = fs.readFileSync(installerPath, 'utf8').replace(/\r/g, '')
+          .replace('__WG_PORT__', String(wgPort))
+          .replace('__AWG_PORT__', String(awgPort))
+          .replace('__AUTO__', autoPorts ? '1' : '0');
         let command = 'bash -s';
         let input = script;
         if (!isRoot) {
@@ -353,10 +357,10 @@ function provisionWireGuard({ host, sshPort, username, password, fingerprint, wg
             input = `${password}\n${script}`;
           }
         }
-        const result = await runRemoteCommand(client, command, input, 180000, password);
+        const result = await runRemoteCommand(client, command, input, 600000, password);
         if (result.code !== 0) {
-          const detail = (result.stderr || result.stdout).trim().slice(-1800);
-          throw new Error(detail ? `Установка WireGuard остановлена: ${detail}` : 'Установка WireGuard завершилась с ошибкой.');
+          const detail = result.stderr.split('\n').find(line => line.startsWith('NEOS_ERROR:'))?.slice(11);
+          throw new Error(detail ? `Настройка остановлена: ${detail}` : 'Установка VPN прервана. Проверьте доступность пакетов, сети и права SSH.');
         }
         const marker = result.stdout.split(/\r?\n/).find((line) => line.startsWith('NEOS_RESULT:'));
         if (!marker) throw new Error('Установка завершилась без подтверждения результата.');
@@ -364,6 +368,11 @@ function provisionWireGuard({ host, sshPort, username, password, fingerprint, wg
         try { details = JSON.parse(Buffer.from(marker.slice('NEOS_RESULT:'.length), 'base64').toString('utf8')); }
         catch { throw new Error('Сервер вернул некорректное подтверждение установки.'); }
         if (details.interface !== 'neos0' || !/^[A-Za-z0-9+/]{43}=$/.test(details.publicKey || '')) throw new Error('Не удалось проверить результат установки WireGuard.');
+        const valid = value => Number.isInteger(value) && value >= 1 && value <= 65535;
+        if (!valid(details.port) || (awgPort ? !valid(details.awgPort) : details.awgPort !== 0)
+          || details.port === details.awgPort || (!autoPorts && (details.port !== wgPort || details.awgPort !== awgPort))) {
+          throw new Error('VPS не подтвердил порты VPN.');
+        }
         finish(null, details);
       } catch (error) {
         clearTimeout(timeout);
@@ -438,6 +447,16 @@ function runWireGuardAdminCommand(server, password, script) {
   });
 }
 
+async function runAwg(server, password, operation, args) {
+  try {
+    const {stdout}=await runWireGuardAdminCommand(server,password,awgScript(operation,args));
+    if (['add','remove'].includes(operation) && stdout.trim() !== 'NEOS_OK') throw Error();
+    return stdout;
+  } catch {
+    throw Error('Ошибка AmneziaWG. Проверьте SSH, контейнер amnezia-awg2 и интерфейс awg0.');
+  }
+}
+
 function makeWireGuardClientKeys() {
   const privateBytes = crypto.randomBytes(32);
   privateBytes[0] &= 248;
@@ -490,15 +509,17 @@ function cidrsOverlap(firstCidr, secondCidr) {
 
 function parsePeerRequest(body) {
   const name = cleanText(body.name, 'Имя устройства', 60);
-  const deviceType = body.deviceType == null ? 'mobile' : String(body.deviceType).trim();
+  const selection = String(body.deviceType ?? 'mobile').trim();
+  const protocol = selection.startsWith('awg-') ? 'awg' : 'wg';
+  const deviceType = selection.replace(/^awg-/, '');
   if (!['mobile', 'router'].includes(deviceType)) throw new Error('Выберите телефон или роутер.');
-  const routerLanSubnet = deviceType === 'router' ? parseRouterLanSubnet(body.routerLanSubnet) : null;
+  const routerLanSubnet = protocol === 'wg' && deviceType === 'router' ? parseRouterLanSubnet(body.routerLanSubnet) : null;
   const { ownerName, ownerEmail } = parsePeerOwner(body);
   const password = body.password;
   if (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password)) {
     throw new Error('Введите SSH-пароль сервера. Пароль нужен только для этой операции.');
   }
-  return { name, deviceType, routerLanSubnet, ownerName, ownerEmail, password };
+  return { name, protocol, deviceType, routerLanSubnet, ownerName, ownerEmail, password };
 }
 
 function parsePeerOwner(body) {
@@ -630,7 +651,15 @@ function parseSshProvisionInput(body) {
   const code = cleanText(body.code, 'Код страны', 2).toUpperCase();
   const host = cleanText(body.host, 'Публичный IPv4', 15);
   const sshPort = parseSshPort(body.sshPort);
-  const wgPort = parseWireGuardPort(body.wgPort);
+  const mode = body.installMode ?? 'wg';
+  if (!['both','wg'].includes(mode)) throw new Error('Выберите режим установки VPN.');
+  const autoPorts = body.portMode === 'auto';
+  if (body.portMode != null && !['auto','manual'].includes(body.portMode)) throw new Error('Проверьте режим выбора портов.');
+  const wgPort = autoPorts ? 28761 : parseWireGuardPort(body.wgPort);
+  const awgPort = mode === 'both' ? (autoPorts ? 5858 : Number(body.awgPort)) : 0;
+  if (mode === 'both' && (!Number.isInteger(awgPort) || awgPort < 1 || awgPort > 65535 || awgPort === wgPort)) {
+    throw new Error('Выберите разные UDP-порты от 1 до 65535 для WG и AWG.');
+  }
   const username = cleanText(body.username, 'SSH-пользователь', 32);
   const password = body.password;
   const fingerprint = cleanText(body.fingerprint, 'SSH-отпечаток', 100);
@@ -641,7 +670,7 @@ function parseSshProvisionInput(body) {
     throw new Error('Введите SSH-пароль длиной до 200 символов. Переносы строк не допускаются.');
   }
   if (!/^SHA256:[A-Za-z0-9+/]{43}$/.test(fingerprint)) throw new Error('Сначала получите корректный SSH-отпечаток сервера.');
-  return { name, country, code, host, sshPort, wgPort, username, password, fingerprint };
+  return { name, country, code, host, sshPort, wgPort, awgPort, autoPorts, username, password, fingerprint };
 }
 
 function mapServer(row) {
@@ -937,7 +966,7 @@ app.get('/api/admin/servers/:id/peers', requireAdmin, (req, res) => {
   const server = db.prepare('SELECT id FROM servers WHERE id = ?').get(req.params.id);
   if (!server) return reject(res, 404, 'Сервер не найден.');
   const rows = db.prepare(`SELECT wireguard_peers.id, wireguard_peers.server_id, wireguard_peers.name,
-      wireguard_peers.device_type, wireguard_peers.address, wireguard_peers.status, wireguard_peers.source,
+      wireguard_peers.device_type, wireguard_peers.protocol, wireguard_peers.address, wireguard_peers.status, wireguard_peers.source,
       wireguard_peers.created_at, wireguard_peers.revoked_at, wireguard_peers.router_lan_subnet, wireguard_peers.last_handshake_at,
       wireguard_peers.bytes_received, wireguard_peers.bytes_sent,
       users.name AS user_name, users.email AS user_email, users.state AS user_state
@@ -993,18 +1022,21 @@ app.post('/api/admin/servers/:id/peers/status', requireAdmin, async (req, res) =
     const script = `set -Eeuo pipefail\nIFACE='${iface}'\nwg show "$IFACE" >/dev/null 2>&1 || { echo 'Интерфейс WireGuard не запущен.' >&2; exit 32; }\nprintf 'NEOS_HANDSHAKES\\n'\nwg show "$IFACE" latest-handshakes\nprintf 'NEOS_TRANSFERS\\n'\nwg show "$IFACE" transfer`;
     const output = await runWireGuardAdminCommand(server, password, script);
     const status = readWireGuardPeerStatus(output.stdout);
-    const rows = db.prepare("SELECT id, public_key FROM wireguard_peers WHERE server_id = ? AND status = 'active'").all(server.id);
+    const rows = db.prepare("SELECT id, protocol, public_key FROM wireguard_peers WHERE server_id = ? AND status = 'active'").all(server.id);
+    const awgStatus = rows.some(p => p.protocol === 'awg')
+      ? readWireGuardPeerStatus(await runAwg(server,password,'status')) : null;
     const updateStatus = db.prepare('UPDATE wireguard_peers SET last_handshake_at = ?, bytes_received = ?, bytes_sent = ? WHERE id = ?');
     db.transaction(() => {
       for (const peer of rows) {
-        const timestamp = status.handshakes.get(peer.public_key);
-        const transfer = status.transfers.get(peer.public_key);
+        const current = peer.protocol === 'awg' ? awgStatus : status;
+        const timestamp = current.handshakes.get(peer.public_key);
+        const transfer = current.transfers.get(peer.public_key);
         const lastHandshakeAt = timestamp && timestamp > 0 ? new Date(timestamp * 1000).toISOString() : null;
         updateStatus.run(lastHandshakeAt, transfer?.received || 0, transfer?.sent || 0, peer.id);
       }
     })();
     const peers = db.prepare(`SELECT wireguard_peers.id, wireguard_peers.server_id, wireguard_peers.name,
-        wireguard_peers.device_type, wireguard_peers.address, wireguard_peers.status, wireguard_peers.source,
+        wireguard_peers.device_type, wireguard_peers.protocol, wireguard_peers.address, wireguard_peers.status, wireguard_peers.source,
         wireguard_peers.created_at, wireguard_peers.revoked_at, wireguard_peers.router_lan_subnet, wireguard_peers.last_handshake_at,
         wireguard_peers.bytes_received, wireguard_peers.bytes_sent,
         users.name AS user_name, users.email AS user_email, users.state AS user_state
@@ -1049,22 +1081,27 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
     return reject(res, 429, 'Слишком много операций с устройствами. Подождите час.');
   }
 
-  let peerId;
+  let peerId, awgPending;
   let createdOwnerId;
   try {
     const observedFingerprint = await probeSshHostKey(server.ssh_host, server.ssh_port || 22);
     if (observedFingerprint !== server.ssh_fingerprint) throw new Error('SSH-отпечаток изменился. Сверьте его с консолью VPS.');
+    const awg = input.protocol === 'awg';
+    const details = awg ? await runAwg(server,input.password,'info') : null;
+    const info = awg ? parseAwg(details,db.prepare("SELECT address FROM wireguard_peers WHERE server_id=? AND status IN ('pending','active')").all(server.id).map(r=>r.address)) : null;
     const ownerResult = resolvePeerOwner(input.ownerName, input.ownerEmail);
     const owner = ownerResult.user;
     if (ownerResult.created) createdOwnerId = owner.id;
-    const address = peerAddress(server.id);
+    const address = info?.address ?? peerAddress(server.id);
     const { privateKey, publicKey: rawPublicKey } = makeWireGuardClientKeys();
     const publicKey = safePeerKey(rawPublicKey);
     const source = input.deviceType === 'router' ? 'router' : 'qr';
     const serverAllowedIPs = input.routerLanSubnet ? `${address}/32,${input.routerLanSubnet}` : `${address}/32`;
     const peer = { id: id(), serverId: server.id, name: input.name, deviceType: input.deviceType, address, publicKey, routerLanSubnet: input.routerLanSubnet, status: 'pending', createdAt: nowIso() };
     peerId = peer.id;
-    const config = [
+    const psk = awg ? crypto.randomBytes(32).toString('base64') : null;
+    const profile = awg ? awgProfile(info,server.ssh_host,privateKey,publicKey,psk,input.deviceType==='mobile') : null;
+    const config = profile?.config ?? [
       '[Interface]',
       `PrivateKey = ${privateKey}`,
       `Address = ${address}/32`,
@@ -1079,13 +1116,13 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
       '',
     ].join('\n');
     const qrDataUrl = input.deviceType === 'mobile'
-      ? await QRCode.toDataURL(config, {
-          errorCorrectionLevel: 'M', margin: 2, width: 360,
+      ? await QRCode.toDataURL(profile?.qr ?? config, {
+          errorCorrectionLevel: 'M', margin: awg ? 4 : 2, width: awg ? 720 : 360,
           color: { dark: '#11131a', light: '#ffffff' },
         })
       : null;
-    db.prepare(`INSERT INTO wireguard_peers(id, server_id, name, device_type, address, public_key, status, created_at, user_id, source, router_lan_subnet)
-      VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`).run(peer.id, peer.serverId, peer.name, peer.deviceType, peer.address, peer.publicKey, peer.createdAt, owner.id, source, peer.routerLanSubnet);
+    db.prepare(`INSERT INTO wireguard_peers(id, server_id, name, device_type, address, public_key, status, created_at, user_id, source, router_lan_subnet, protocol)
+      VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`).run(peer.id, peer.serverId, peer.name, peer.deviceType, peer.address, peer.publicKey, peer.createdAt, owner.id, source, peer.routerLanSubnet, input.protocol);
 
     const marker = `# NEOS-PEER ${publicKey}`;
     const script = `set -Eeuo pipefail
@@ -1115,21 +1152,30 @@ if [ -n "$ROUTER_LAN_SUBNET" ] && ! ip route replace "$ROUTER_LAN_SUBNET" dev "$
   exit 36
 fi
 echo NEOS_PEER_CREATED`;
-    await runWireGuardAdminCommand(server, input.password, script);
+    if (awg) {
+      awgPending=publicKey;
+      await runAwg(server,input.password,'add',{pub:publicKey,psk,addr:address,expected:info.server,port:info.port});
+    } else await runWireGuardAdminCommand(server, input.password, script);
     const activatePeer = db.transaction(() => {
       db.prepare("UPDATE wireguard_peers SET status = 'active' WHERE id = ?").run(peer.id);
       const activeDevices = Number(db.prepare("SELECT COUNT(*) AS count FROM wireguard_peers WHERE user_id = ? AND status = 'active'").get(owner.id).count);
       db.prepare('UPDATE users SET devices = ?, updated_at = ? WHERE id = ?').run(activeDevices, nowIso(), owner.id);
     });
     activatePeer();
-    addActivity(peer.deviceType === 'router' ? 'Добавлен роутер Keenetic (WireGuard)' : 'Добавлено QR-устройство WireGuard', `${peer.name} · ${owner.email} · ${server.name}`);
+    awgPending=null;
+    res.set('Cache-Control','no-store');
+    addActivity(awg ? 'Добавлено устройство AmneziaWG' : peer.deviceType === 'router' ? 'Добавлен роутер Keenetic (WireGuard)' : 'Добавлено QR-устройство WireGuard', `${peer.name} · ${owner.email} · ${server.name}`);
     return res.status(201).json({ data: {
-      peer: { id: peer.id, serverId: peer.serverId, name: peer.name, deviceType: peer.deviceType, address: peer.address, routerLanSubnet: peer.routerLanSubnet, status: 'active', source, createdAt: peer.createdAt, userName: owner.name, userEmail: owner.email, userState: owner.state },
+      peer: { id: peer.id, protocol: input.protocol, serverId: peer.serverId, name: peer.name, deviceType: peer.deviceType, address: peer.address, routerLanSubnet: peer.routerLanSubnet, status: 'active', source, createdAt: peer.createdAt, userName: owner.name, userEmail: owner.email, userState: owner.state },
       config,
       qrDataUrl,
       privateKeyDelivery: 'shown_once',
     } });
   } catch (error) {
+    if (awgPending) {
+      try { await runAwg(server,input.password,'remove',{pub:awgPending}); }
+      catch { return reject(res,502,'Проверьте незавершённую запись AWG в устройствах. Если доступ не выдан, отзовите её.'); }
+    }
     if (peerId) db.prepare('DELETE FROM wireguard_peers WHERE id = ? AND status = \'pending\'').run(peerId);
     if (createdOwnerId) db.prepare("DELETE FROM users WHERE id = ? AND state = 'pending' AND password_hash IS NULL AND NOT EXISTS (SELECT 1 FROM wireguard_peers WHERE user_id = users.id)").run(createdOwnerId);
     console.error('WireGuard peer creation failed:', String(error?.message || error).slice(0, 500));
@@ -1175,12 +1221,13 @@ if [ -n "$ROUTER_LAN_SUBNET" ] && ! grep -Fq "$ROUTER_LAN_SUBNET" "$CONFIG"; the
   ip route del "$ROUTER_LAN_SUBNET" dev "$IFACE" 2>/dev/null || true
 fi
 echo NEOS_PEER_REVOKED`;
-    await runWireGuardAdminCommand(server, password, script);
+    if(peer.protocol==='awg') await runAwg(server,password,'remove',{pub:publicKey});
+    else await runWireGuardAdminCommand(server, password, script);
     db.transaction(() => {
       db.prepare("UPDATE wireguard_peers SET status = 'revoked', revoked_at = ? WHERE id = ?").run(nowIso(), peer.id);
       recalculateUserDevices(peer.user_id);
     })();
-    addActivity('Отозвано устройство WireGuard', `${peer.name} · ${server.name}`);
+    addActivity(peer.protocol==='awg' ? 'Отозвано устройство AmneziaWG' : 'Отозвано устройство WireGuard', `${peer.name} · ${server.name}`);
     return res.json({ data: { revoked: true } });
   } catch (error) {
     console.error('WireGuard peer revocation failed:', String(error?.message || error).slice(0, 500));
@@ -1223,27 +1270,27 @@ app.post('/api/admin/servers/provision', requireAdmin, async (req, res) => {
     input.password = '';
     return reject(res, 429, 'Слишком много попыток настройки VPS. Подождите 10 минут.');
   }
-  const duplicate = db.prepare('SELECT id FROM servers WHERE ssh_host = ? AND wg_port = ?').get(input.host, input.wgPort);
+  const duplicate = db.prepare('SELECT id FROM servers WHERE ssh_host = ?').get(input.host);
   if (duplicate) {
     input.password = '';
-    return reject(res, 409, 'Этот IP и UDP-порт уже есть в реестре.');
+    return reject(res, 409, 'Этот VPS уже есть в реестре. Установка отменена.');
   }
 
   try {
     const observedFingerprint = await probeSshHostKey(input.host, input.sshPort);
     if (observedFingerprint !== input.fingerprint) return reject(res, 409, 'SSH-отпечаток изменился после проверки. Проверьте сервер и повторите шаг.');
-    const result = await provisionWireGuard(input);
+    const result = await provisionVpn(input);
     const timestamp = nowIso();
     const serverId = id();
-    const endpoint = `${input.host}:${input.wgPort}`;
+    const endpoint = `${input.host}:${result.port}`;
     db.prepare(`INSERT INTO servers(
       id, name, country, code, endpoint, status, load, ping,
-      ssh_host, ssh_port, ssh_user, ssh_fingerprint, wg_interface, wg_public_key, wg_port, provisioned_at,
+      ssh_host, ssh_port, ssh_user, ssh_fingerprint, wg_interface, wg_public_key, wg_port, awg_port, provisioned_at,
       created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, 'online', 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    ) VALUES (?, ?, ?, ?, ?, 'online', 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(serverId, input.name, input.country, input.code, endpoint, input.host, input.sshPort,
-        input.username, input.fingerprint, result.interface, result.publicKey, input.wgPort, timestamp, timestamp, timestamp);
-    addActivity('Настроен WireGuard-узел', `${input.name} · ${input.country}`);
+        input.username, input.fingerprint, result.interface, result.publicKey, result.port, result.awgPort || null, timestamp, timestamp, timestamp);
+    addActivity(result.awgPort ? 'Настроены WireGuard и AmneziaWG' : 'Настроен WireGuard-узел', `${input.name} · ${input.country}`);
     return res.status(201).json({ data: mapServer(db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId)) });
   } catch (error) {
     const message = error?.message || 'Не удалось настроить WireGuard на VPS.';
