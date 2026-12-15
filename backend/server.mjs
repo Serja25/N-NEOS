@@ -1,5 +1,6 @@
 import {awgScript,parseAwg,awgProfile} from './provision/awg.mjs';
 import {installPhones} from './provision/phones.mjs';
+import {lookupCity} from './provision/activation-city.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -515,7 +516,11 @@ function parsePeerRequest(body) {
   const deviceType = selection.replace(/^awg-/, '');
   if (!['mobile', 'router'].includes(deviceType)) throw new Error('Выберите телефон или роутер.');
   const routerLanSubnet = protocol === 'wg' && deviceType === 'router' ? parseRouterLanSubnet(body.routerLanSubnet) : null;
-  const { ownerName, ownerEmail } = parsePeerOwner(body);
+  // A mobile WireGuard QR can be handed out before the owner is known.
+  const scanLater = selection === 'mobile' && !body.ownerEmail && !body.ownerName;
+  const { ownerName, ownerEmail } = scanLater
+    ? {ownerName:null,ownerEmail:null}
+    : parsePeerOwner(body);
   const password = body.password;
   if (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password)) {
     throw new Error('Введите SSH-пароль сервера. Пароль нужен только для этой операции.');
@@ -530,11 +535,11 @@ function parsePeerOwner(body) {
   return { ownerName, ownerEmail };
 }
 
-function resolvePeerOwner(name, email) {
+function resolvePeerOwner(name, email, renamePending = true) {
   const existing = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
   if (existing) {
     if (existing.state === 'disabled') throw new Error('Этот аккаунт отключён. Выберите другой email.');
-    if (existing.state === 'pending' && !existing.password_hash) {
+    if (renamePending && existing.state === 'pending' && !existing.password_hash) {
       db.prepare('UPDATE users SET name = ?, updated_at = ? WHERE id = ?').run(name, nowIso(), existing.id);
       return { user: db.prepare('SELECT * FROM users WHERE id = ?').get(existing.id), created: false };
     }
@@ -557,6 +562,7 @@ function peerConnectionState(lastHandshakeAt) {
 function mapPeer(row) {
   return {
     ...row,
+    qr_scan: row.source === 'qr' ? phones.qrStatus(row.id) : undefined,
     delivery: row.source === 'iphone' ? phones.status(row.id) : undefined,
     bytes_received: Number(row.bytes_received || 0),
     bytes_sent: Number(row.bytes_sent || 0),
@@ -774,7 +780,7 @@ function requireUser(req, res, next) {
   next();
 }
 
-const phones = installPhones(app, db, requireAdmin, allowOperation, parsePeerOwner);
+const phones = installPhones(app, db, requireAdmin, allowOperation, parsePeerOwner, lookupCity);
 
 app.get('/api/health', (_req, res) => res.json({ data: { status: 'ok', api: 'neos-control', vpnAdapter: 'ssh-wireguard-provisioner' } }));
 
@@ -984,6 +990,9 @@ app.patch('/api/admin/servers/:id/peers/:peerId/owner', requireAdmin, (req, res)
   if (!server) return reject(res, 404, 'Сервер не найден.');
   const peer = db.prepare('SELECT * FROM wireguard_peers WHERE id = ? AND server_id = ?').get(req.params.peerId, server.id);
   if (!peer) return reject(res, 404, 'Устройство не найдено.');
+  if (peer.user_id && req.body?.onlyUnassigned === true) {
+    return reject(res,409,'Профиль уже привязан. Обновите список пользователей.');
+  }
   let ownerInput;
   try { ownerInput = parsePeerOwner(req.body || {}); }
   catch (error) { return reject(res, 400, error.message); }
@@ -1000,7 +1009,7 @@ app.patch('/api/admin/servers/:id/peers/:peerId/owner', requireAdmin, (req, res)
     return res.json({ data: { peerId: peer.id, userId: ownerResult.user.id, userName: ownerResult.user.name, userEmail: ownerResult.user.email, userState: ownerResult.user.state } });
   } catch (error) {
     if (ownerResult?.created) {
-      db.prepare("DELETE FROM users WHERE id = ? AND state = 'pending' AND password_hash IS NULL AND NOT EXISTS (SELECT 1 FROM wireguard_peers WHERE user_id = users.id)").run(ownerResult.user.id);
+      db.prepare("DELETE FROM users WHERE id = ? AND state = 'pending' AND password_hash IS NULL AND NOT EXISTS (SELECT 1 FROM wireguard_peers WHERE user_id = users.id) AND NOT EXISTS (SELECT 1 FROM phones WHERE email = users.email AND token_hash IS NOT NULL)").run(ownerResult.user.id);
     }
     return reject(res, 400, error.message || 'Не удалось назначить владельца профиля.');
   }
@@ -1103,9 +1112,9 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
     const awg = input.protocol === 'awg';
     const details = awg ? await runAwg(server,input.password,'info') : null;
     const info = awg ? parseAwg(details,db.prepare("SELECT address FROM wireguard_peers WHERE server_id=? AND status IN ('pending','active')").all(server.id).map(r=>r.address)) : null;
-    const ownerResult = resolvePeerOwner(input.ownerName, input.ownerEmail);
-    const owner = ownerResult.user;
-    if (ownerResult.created) createdOwnerId = owner.id;
+    const ownerResult = input.ownerEmail ? resolvePeerOwner(input.ownerName, input.ownerEmail, !input.phone) : null;
+    const owner = ownerResult?.user;
+    if (ownerResult?.created) createdOwnerId = owner.id;
     const address = info?.address ?? peerAddress(server.id);
     const { privateKey, publicKey: rawPublicKey } = input.phone
       ? {publicKey: phones.nextKey(input.phone.id)} : makeWireGuardClientKeys();
@@ -1116,6 +1125,7 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
     peerId = peer.id;
     const psk = awg ? crypto.randomBytes(32).toString('base64') : null;
     const profile = awg ? awgProfile(info,server.ssh_host,privateKey,publicKey,psk,input.deviceType==='mobile') : null;
+    const claim = source === 'qr' && !awg ? crypto.randomBytes(32).toString('base64url') : null;
     const config = input.phone ? null : profile?.config ?? [
       '[Interface]',
       `PrivateKey = ${privateKey}`,
@@ -1128,6 +1138,7 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
       `Endpoint = ${server.endpoint}`,
       input.deviceType === 'router' ? 'AllowedIPs = 0.0.0.0/0' : 'AllowedIPs = 0.0.0.0/0, ::/0',
       'PersistentKeepalive = 25',
+      ...(claim ? [`# NEOS-QR: ${claim}`] : []),
       '',
     ].join('\n');
     const qrDataUrl = !input.phone && input.deviceType === 'mobile'
@@ -1137,7 +1148,8 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
         })
       : null;
     db.prepare(`INSERT INTO wireguard_peers(id, server_id, name, device_type, address, public_key, status, created_at, user_id, source, router_lan_subnet, protocol)
-      VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`).run(peer.id, peer.serverId, peer.name, peer.deviceType, peer.address, peer.publicKey, peer.createdAt, owner.id, source, peer.routerLanSubnet, input.protocol);
+      VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`).run(peer.id, peer.serverId, peer.name, peer.deviceType, peer.address, peer.publicKey, peer.createdAt, owner?.id ?? null, source, peer.routerLanSubnet, input.protocol);
+    if (claim) phones.issueQr(peer.id, claim);
 
     if (input.phone) phones.assign(peer,input.phone,server);
     const marker = `# NEOS-PEER ${publicKey}`;
@@ -1174,15 +1186,14 @@ echo NEOS_PEER_CREATED`;
     } else await runWireGuardAdminCommand(server, input.password, script);
     const activatePeer = db.transaction(() => {
       db.prepare("UPDATE wireguard_peers SET status = 'active' WHERE id = ?").run(peer.id);
-      const activeDevices = Number(db.prepare("SELECT COUNT(*) AS count FROM wireguard_peers WHERE user_id = ? AND status = 'active'").get(owner.id).count);
-      db.prepare('UPDATE users SET devices = ?, updated_at = ? WHERE id = ?').run(activeDevices, nowIso(), owner.id);
+      if (owner) recalculateUserDevices(owner.id);
     });
     activatePeer();
     awgPending=null;
     res.set('Cache-Control','no-store');
-    addActivity(input.phone ? 'Отправлен профиль на iPhone' : awg ? 'Добавлено устройство AmneziaWG' : peer.deviceType === 'router' ? 'Добавлен роутер Keenetic (WireGuard)' : 'Добавлено QR-устройство WireGuard', `${peer.name} · ${owner.email} · ${server.name}`);
+    addActivity(input.phone ? 'Отправлен профиль на iPhone' : awg ? 'Добавлено устройство AmneziaWG' : peer.deviceType === 'router' ? 'Добавлен роутер Keenetic (WireGuard)' : 'Добавлено QR-устройство WireGuard', `${peer.name} · ${owner?.email ?? 'ожидает сканирования'} · ${server.name}`);
     return res.status(201).json({ data: {
-      peer: { id: peer.id, protocol: input.protocol, serverId: peer.serverId, name: peer.name, deviceType: peer.deviceType, address: peer.address, routerLanSubnet: peer.routerLanSubnet, status: 'active', source, createdAt: peer.createdAt, userName: owner.name, userEmail: owner.email, userState: owner.state },
+      peer: { id: peer.id, protocol: input.protocol, serverId: peer.serverId, name: peer.name, deviceType: peer.deviceType, address: peer.address, routerLanSubnet: peer.routerLanSubnet, status: 'active', source, createdAt: peer.createdAt, userName: owner?.name ?? null, userEmail: owner?.email ?? null, userState: owner?.state ?? null },
       config,
       qrDataUrl,
       privateKeyDelivery: input.phone ? 'on_device' : 'shown_once',
@@ -1193,7 +1204,7 @@ echo NEOS_PEER_CREATED`;
       catch { return reject(res,502,'Проверьте незавершённую запись AWG в устройствах. Если доступ не выдан, отзовите её.'); }
     }
     if (peerId) db.prepare('DELETE FROM wireguard_peers WHERE id = ? AND status = \'pending\'').run(peerId);
-    if (createdOwnerId) db.prepare("DELETE FROM users WHERE id = ? AND state = 'pending' AND password_hash IS NULL AND NOT EXISTS (SELECT 1 FROM wireguard_peers WHERE user_id = users.id)").run(createdOwnerId);
+    if (createdOwnerId) db.prepare("DELETE FROM users WHERE id = ? AND state = 'pending' AND password_hash IS NULL AND NOT EXISTS (SELECT 1 FROM wireguard_peers WHERE user_id = users.id) AND NOT EXISTS (SELECT 1 FROM phones WHERE email = users.email AND token_hash IS NOT NULL)").run(createdOwnerId);
     console.error('WireGuard peer creation failed:', String(error?.message || error).slice(0, 500));
     return reject(res, 502, `Не удалось добавить устройство: ${String(error?.message || 'ошибка SSH').slice(0, 1200)}`);
   } finally {
@@ -1356,13 +1367,23 @@ app.delete('/api/admin/servers/:id', requireAdmin, (req, res) => {
   res.json({ data: { deleted: true } });
 });
 
-app.get('/api/admin/users', requireAdmin, (_req, res) => {
+app.get('/api/admin/users', requireAdmin, (req, res) => {
   const rows = db.prepare(`SELECT users.id, users.name, users.email, users.plan, users.devices, users.state, users.created_at, users.updated_at,
       (SELECT COUNT(*) FROM wireguard_peers WHERE wireguard_peers.user_id = users.id AND wireguard_peers.source = 'qr') AS qr_profiles,
       (SELECT COUNT(*) FROM wireguard_peers WHERE wireguard_peers.user_id = users.id AND wireguard_peers.status = 'active') AS active_devices,
       (SELECT MAX(last_handshake_at) FROM wireguard_peers WHERE wireguard_peers.user_id = users.id AND wireguard_peers.status = 'active') AS last_handshake_at
     FROM users ORDER BY users.created_at DESC`).all().map(mapUser);
-  res.json({ data: rows });
+  const users = phones.withPhones(rows);
+  if (req.query.include !== 'unassigned') return res.json({data: users});
+  // Keep old, unnamed profiles visible without inventing account email addresses.
+  const unassigned = db.prepare(`SELECT w.id,w.name,w.server_id,s.name AS server_name,
+      w.protocol,w.device_type,w.source, w.created_at,w.last_handshake_at,
+      c.peer IS NOT NULL AS can_claim
+    FROM wireguard_peers w JOIN servers s ON s.id=w.server_id
+    LEFT JOIN phone_qr_claims c ON c.peer=w.id
+    WHERE w.user_id IS NULL AND w.status='active'
+    ORDER BY w.created_at DESC`).all();
+  res.json({data: {users,unassigned}});
 });
 
 app.get('/api/admin/plans', requireAdmin, (_req, res) => {

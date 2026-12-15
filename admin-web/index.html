@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#08090d" />
     <title>НЕОСЬ — Панель оператора</title>
-    <link rel="stylesheet" href="./styles.css?v=phone1" />
+    <link rel="stylesheet" href="./styles.css?v=mail3" />
     <style>
       .peer-status-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:0 10px;margin:12px 0 0!important;padding:12px!important;border:1px solid #2b2e39;border-radius:6px;background:#0d0f14}
       .peer-status-form label{margin:0 0 9px!important}.peer-status-form .dialog-note{grid-column:1/-1;margin:0}.peer-status-form .secondary-button{margin-bottom:9px}
@@ -82,9 +82,14 @@
           </section>
 
           <section class="page" id="page-users">
-            <div class="page-heading"><div><div class="eyebrow">УЧЁТНЫЕ ЗАПИСИ</div><h1>Пользователи<span class="heading-mark">.</span></h1><p>Состояние аккаунта и последнее подключение VPN. Обновите handshake в устройствах сервера.</p></div><div class="lock-label"><span>◈</span> Управление доступом</div></div>
-            <div class="toolbar"><div class="search-box"><span>⌕</span><input id="user-search" type="search" placeholder="Поиск по имени или почте" /></div><div class="filter-label">Всего <b id="users-total">0</b></div></div>
-            <article class="panel table-panel"><div class="table-scroll"><table><thead><tr><th>ПОЛЬЗОВАТЕЛЬ</th><th>ЭЛЕКТРОННАЯ ПОЧТА</th><th>ПОДПИСКА</th><th>УСТРОЙСТВА</th><th>АККАУНТ</th><th>ПОДКЛЮЧЕНИЕ VPN</th><th>СОЗДАН</th></tr></thead><tbody id="users-table"></tbody></table><div class="empty-table" id="users-empty">Пользователей пока нет. Подключите backend для загрузки аккаунтов.</div></div></article>
+            <div class="page-heading"><div><div class="eyebrow">УЧЁТНЫЕ ЗАПИСИ</div><h1>Пользователи<span class="heading-mark">.</span></h1><p>Почта, привязанные телефоны и активации QR. <span id="directory-status">Список обновляется автоматически.</span></p></div><div class="lock-label"><span>◈</span> Управление доступом</div></div>
+            <div class="toolbar"><div class="search-box"><span>⌕</span><input id="user-search" type="search" placeholder="Имя, почта, устройство или город" /></div><div class="filter-label">Всего <b id="users-total">0</b></div></div>
+            <article class="panel table-panel"><div class="table-scroll"><table><thead><tr><th>ПОЛЬЗОВАТЕЛЬ</th><th>ПОЧТА И АКТИВАЦИИ</th><th>ПОДПИСКА</th><th>ПРОФИЛИ</th><th>АККАУНТ</th><th>ПОДКЛЮЧЕНИЕ VPN</th><th>СОЗДАН</th></tr></thead><tbody id="users-table"></tbody></table><div class="empty-table" id="users-empty">Пользователей пока нет. Подключите backend для загрузки аккаунтов.</div></div></article>
+            <article id="unassigned-panel" class="panel table-panel" hidden>
+              <div class="panel-header"><div><div class="eyebrow">ЕЩЁ НЕ ПРИВЯЗАНЫ</div><h2>Профили без почты <span id="unassigned-count"></span></h2></div></div>
+              <div class="table-scroll"><table><thead><tr><th>ПРОФИЛЬ</th><th>СЕРВЕР</th><th>ВЫДАН</th><th>ВЛАДЕЛЕЦ</th></tr></thead><tbody id="unassigned-table"></tbody></table></div>
+            </article>
+            <p class="geo-credit">Активация отмечается при импорте нового QR в НЕОСЬ. Город по IP указан приблизительно, с включённым VPN может отображаться город сервера. Время указано для вашего часового пояса. <a href="https://db-ip.com/" target="_blank" rel="noopener noreferrer">IP Geolocation by DB-IP</a></p>
           </section>
 
           <section class="page" id="page-plans">
@@ -153,7 +158,7 @@
       <div class="device-dialog-content" id="device-manager-view">
         <div class="dialog-top"><div><div class="eyebrow">УПРАВЛЕНИЕ ДОСТУПОМ</div><h2 id="device-server-title">Устройства сервера</h2></div><button class="close-button" id="close-device-manager" type="button" aria-label="Закрыть">×</button></div>
         <details id="phone-pair">
-          <summary>Привязать iPhone к НЕОСЬ</summary>
+          <summary>Привязать по коду · для прежних версий</summary>
           <form id="phone-form">
             <label>Название iPhone<input name="label" required maxlength="60" placeholder="iPhone Сергея"></label>
             <div class="form-row">
@@ -171,7 +176,7 @@
           <label>Тип подключения
             <select name="deviceType">
               <optgroup label="WireGuard">
-                <option value="mobile">Телефон · WireGuard</option>
+                <option value="mobile">Телефон · QR WireGuard</option>
                 <option value="iphone">НЕОСЬ · Отправить на iPhone</option>
                 <option value="router">Keenetic · WireGuard</option>
               </optgroup>
@@ -189,9 +194,9 @@
             <input name="routerLanSubnet" type="text" value="192.168.1.0/24" maxlength="18" placeholder="192.168.1.0/24" autocomplete="off" />
           </label>
           <label>Название устройства<input name="name" required maxlength="60" placeholder="Например: iPhone Сергея" /></label>
-          <div class="form-row"><label>Имя владельца<input name="ownerName" required maxlength="80" placeholder="Например: Сергей Иванов" /></label><label>Email владельца<input name="ownerEmail" type="email" required maxlength="254" placeholder="sergey@example.com" /></label></div>
+          <div class="form-row"><label>Имя владельца<input name="ownerName" maxlength="80" placeholder="Например: Сергей Иванов" /></label><label>Email владельца<input name="ownerEmail" type="email" maxlength="254" placeholder="sergey@example.com" /></label></div>
           <label>SSH-пароль VPS<input name="password" type="password" required maxlength="200" autocomplete="new-password" /></label>
-          <p class="dialog-note" id="device-type-note">Укажите того, кому выдаёте профиль. Если аккаунта с таким email ещё нет, он появится в списке пользователей как «Ожидает регистрации». SSH-пароль нужен только для этой операции; приватный ключ показывается один раз.</p>
+          <p class="dialog-note" id="device-type-note">Для QR в НЕОСЬ можно оставить имя и почту пустыми. Приложение запросит почту при сканировании.</p>
           <div class="dialog-actions"><button class="primary-button" type="submit">Создать профиль</button></div>
         </form>
         <form id="peer-status-form" class="peer-status-form">
@@ -209,6 +214,19 @@
         <textarea id="profile-config" class="profile-config" readonly spellcheck="false" aria-label="Конфигурация VPN"></textarea>
         <div class="dialog-actions"><button class="secondary-button" id="copy-profile" type="button">Копировать конфигурацию</button><button class="primary-button" id="download-profile" type="button">Скачать .conf</button></div>
       </div>
+    </dialog>
+    <dialog id="send-user-dialog" class="dialog">
+      <form id="send-user-form">
+        <div class="dialog-top"><div><div class="eyebrow">НЕОСЬ · WIREGUARD</div><h2>Отправить на iPhone</h2></div><button class="close-button" type="button" aria-label="Закрыть" data-close-send>×</button></div>
+        <p id="send-user-address" class="dialog-note"></p>
+        <label>Устройство<select name="phoneId" required></select></label>
+        <label>Сервер<select name="serverId" required></select></label>
+        <label>Название профиля<input name="profile" maxlength="60" required /></label>
+        <label>SSH-пароль VPS<input name="password" type="password" autocomplete="new-password" maxlength="200" required /></label>
+        <p class="dialog-note">Почту вводит сам пользователь. Перед отправкой сверьте номер iPhone с разделом «Профили». Пароль нужен только для создания профиля.</p>
+        <p id="send-user-error" class="login-error" role="alert"></p>
+        <div class="dialog-actions"><button type="button" class="secondary-button" data-close-send>Отмена</button><button type="submit" class="primary-button">Отправить</button></div>
+      </form>
     </dialog>
     <dialog id="revoke-device-dialog" class="dialog">
       <form id="revoke-device-form">
@@ -240,6 +258,6 @@
       </form>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script src="./app.js?v=phone1" defer></script>
+    <script src="./app.js?v=mail3" defer></script>
   </body>
 </html>

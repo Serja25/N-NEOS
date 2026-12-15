@@ -176,23 +176,27 @@ function updateProvisionButton() {
 }
 
 async function loadLiveData() {
-  const [overview, servers, users, plans, activity, wg] = await Promise.all([
+  const session = apiToken;
+  const [overview, servers, directory, plans, activity, wg] = await Promise.all([
     apiRequest('/admin/overview'),
     apiRequest('/admin/servers'),
-    apiRequest('/admin/users'),
+    apiRequest('/admin/users?include=unassigned'),
     apiRequest('/admin/plans'),
     apiRequest('/admin/activity'),
     apiRequest('/admin/wireguard/status'),
   ]);
+  if (!session || session !== apiToken) return;
+  const {users,unassigned} = normalizeDirectory(directory);
   liveOverview = overview;
   wireguardStatus = wg;
-  state = { servers, users, plans, activity };
+  state = { servers, users, unassigned, plans, activity };
   liveMode = true;
   updateEnvironment();
   render();
 }
 
 function returnToPreview() {
+  if (sendDialog.open) sendDialog.close();
   apiToken = null;
   liveMode = false;
   liveOverview = null;
@@ -232,6 +236,35 @@ function serverRow(server, overview = false) {
   </tr>`;
 }
 
+function phoneLabel(phone) {
+  const hint = phone.id.slice(0,8).toUpperCase();
+  return phone.label.endsWith(hint) ? phone.label : phone.label + ' · ' + hint;
+}
+const localScanTime = new Intl.DateTimeFormat('ru-RU', {
+  year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit',
+  second:'2-digit', timeZoneName:'short'
+});
+function userDetails(user) {
+  const phones = user.phones || [];
+  const scans = user.activations || [];
+  const origin = {qr:'QR', email:'по почте', code:'по коду'};
+  const devices = phones.map(phone => `<span>${escapeHtml(phoneLabel(phone))} · ${origin[phone.origin] || 'НЕОСЬ'}</span>`).join('');
+  const send = liveMode && phones.length && user.state !== 'disabled'
+    ? `<button class="text-action send-phone" data-send-user="${escapeHtml(user.id)}" type="button">Отправить на iPhone</button>` : '';
+  const history = scans.map(scan => {
+    const place = [scan.country, scan.city].filter(Boolean).join(', ') || 'Место не определено';
+    return `<div class="qr-event"><strong>${escapeHtml(place)}</strong><span>${escapeHtml(localScanTime.format(scan.scanned_at))}</span><span>${escapeHtml(scan.client)} · ${escapeHtml(scan.device)}</span><span>Сервер · ${escapeHtml(scan.server_name)}</span><span>Профиль · ${escapeHtml(scan.profile)}</span></div>`;
+  }).join('');
+  return `${devices ? '<div class="phone-list">'+devices+'</div>' : ''}${send}${history ? `<details class="qr-history" data-history="${escapeHtml(user.id)}"><summary>Активации QR · ${scans.length}</summary>${history}</details>` : ''}`;
+}
+
+function unassignedRow(peer) {
+  const kind = peer.device_type === 'router' ? 'Роутер' : peer.source === 'qr' ? 'QR' : 'Профиль';
+  const protocol = peer.protocol === 'awg' ? 'AmneziaWG' : 'WireGuard';
+  const status = peer.can_claim ? 'Ожидает активации в НЕОСЬ' : 'Владелец не указан';
+  return `<tr><td>${escapeHtml(peer.name)}<small class="server-id">${kind} · ${protocol}</small></td><td>${escapeHtml(peer.server_name)}</td><td>${escapeHtml(new Date(peer.created_at).toLocaleDateString('ru-RU'))}</td><td><span class="table-muted">${status}</span><br><button class="text-action" type="button" data-unassigned="${escapeHtml(peer.id)}">Назначить владельца</button></td></tr>`;
+}
+
 function userRow(user) {
   const initials = user.name.split(/\s+/).slice(0, 2).map((part) => part[0] || '').join('').toUpperCase();
   const created = user.created || (user.created_at ? new Date(user.created_at).toLocaleDateString('ru-RU') : '—');
@@ -248,7 +281,7 @@ function userRow(user) {
     : '';
   const connectionState = user.connection_state || 'no_device';
   const connectionClass = connectionState === 'recent' ? 'recent' : connectionState === 'previous' ? 'previous' : 'quiet';
-  return `<tr><td><span class="user-name"><span class="user-avatar">${escapeHtml(initials)}</span>${escapeHtml(user.name)}</span></td><td class="table-muted">${escapeHtml(user.email)}${qrProfiles ? `<small class="server-id qr-user-mark">QR-профилей: ${qrProfiles}</small>` : ''}</td><td>${escapeHtml(user.plan)}</td><td class="table-muted">${escapeHtml(user.devices)} / 5</td><td>${statusPill(user.state)}</td><td><span class="vpn-user-state ${connectionClass}">${escapeHtml(connectionLabels[connectionState] || connectionLabels.unknown)}</span>${lastActivity ? `<small class="server-id">Последний handshake: ${escapeHtml(lastActivity)}</small>` : ''}</td><td class="table-muted">${escapeHtml(created)}</td></tr>`;
+  return `<tr><td><span class="user-name"><span class="user-avatar">${escapeHtml(initials)}</span>${escapeHtml(user.name)}</span></td><td class="table-muted">${escapeHtml(user.email)}${userDetails(user)}${qrProfiles ? `<small class="server-id qr-user-mark">QR-профилей: ${qrProfiles}</small>` : ''}</td><td>${escapeHtml(user.plan)}</td><td class="table-muted">${escapeHtml(user.active_devices ?? user.devices)}</td><td>${user.state === 'pending' && user.phones?.length ? '<span class="state-pill">Телефон привязан</span>' : statusPill(user.state)}</td><td><span class="vpn-user-state ${connectionClass}">${escapeHtml(connectionLabels[connectionState] || connectionLabels.unknown)}</span>${lastActivity ? `<small class="server-id">Последний handshake: ${escapeHtml(lastActivity)}</small>` : ''}</td><td class="table-muted">${escapeHtml(created)}</td></tr>`;
 }
 
 function render() {
@@ -284,10 +317,16 @@ function render() {
   const rows = state.servers.map((server) => serverRow(server)).join('');
   document.querySelector('#servers-table').innerHTML = rows;
   document.querySelector('#servers-empty').classList.toggle('visible', state.servers.length === 0);
+  const expanded = new Set(Array.from(document.querySelectorAll('.qr-history[open]'), item => item.dataset.history));
   document.querySelector('#users-table').innerHTML = state.users.map(userRow).join('');
+  for (const item of document.querySelectorAll('.qr-history')) item.open = expanded.has(item.dataset.history);
+  const waiting = liveMode ? state.unassigned || [] : [];
+  document.querySelector('#unassigned-panel').hidden = !waiting.length;
+  document.querySelector('#unassigned-count').textContent = waiting.length;
+  document.querySelector('#unassigned-table').innerHTML = waiting.map(unassignedRow).join('');
   document.querySelector('#users-empty').classList.toggle('visible', state.users.length === 0);
   document.querySelector('#users-empty').textContent = liveMode
-    ? 'Пользователей пока нет. Создайте QR-профиль с именем и email владельца или дождитесь регистрации в НЕОСЬ.'
+    ? 'После ввода почты в НЕОСЬ пользователь появится здесь. Можно также указать владельца при выдаче профиля.'
     : 'В демо-режиме показаны примеры. Для реального списка подключите API и зарегистрируйте аккаунт в НЕОСЬ.';
   document.querySelector('#plan-grid').innerHTML = state.plans.map((plan) => `<article class="plan-card ${plan.featured ? 'featured' : ''}">
     ${plan.featured ? '<span class="plan-badge">РЕКОМЕНДУЕМЫЙ</span>' : ''}<span class="plan-label">${escapeHtml(plan.name)}</span>
@@ -308,7 +347,7 @@ function applySearch() {
     row.hidden = serverTerm && !row.textContent.toLowerCase().includes(serverTerm);
   });
   const userTerm = (document.querySelector('#user-search')?.value || '').trim().toLowerCase();
-  document.querySelectorAll('#users-table tr').forEach((row) => {
+  document.querySelectorAll('#users-table tr, #unassigned-table tr').forEach((row) => {
     row.hidden = userTerm && !row.textContent.toLowerCase().includes(userTerm);
   });
 }
@@ -321,12 +360,112 @@ function showToast(message) {
   toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
 }
 
+function normalizeDirectory(data) {
+  // Support the older API while the server and cached admin assets update.
+  return Array.isArray(data) ? {users:data,unassigned:[]} : data;
+}
+
+let loadingPeople = false;
+async function refreshPeople() {
+  if (!liveMode || loadingPeople || document.hidden || document.querySelector('dialog[open]') ||
+      !document.querySelector('#page-users').classList.contains('active')) return;
+  const session = apiToken;
+  const snapshot = state;
+  loadingPeople = true;
+  try {
+    const data = normalizeDirectory(await apiRequest('/admin/users?include=unassigned'));
+    if (session !== apiToken || state !== snapshot || !liveMode) return;
+    if (JSON.stringify([state.users,state.unassigned]) !== JSON.stringify([data.users,data.unassigned])) {
+      Object.assign(state,data);
+      render();
+    }
+    document.querySelector('#directory-status').textContent = 'Список обновляется автоматически.';
+  } catch {
+    document.querySelector('#directory-status').textContent = 'Обновление не удалось. Повторяем подключение…';
+  } finally {
+    loadingPeople = false;
+  }
+}
+setInterval(refreshPeople, 8000);
+document.addEventListener('visibilitychange', refreshPeople);
+
+const sendDialog = document.querySelector('#send-user-dialog');
+const sendForm = document.querySelector('#send-user-form');
+const sendError = document.querySelector('#send-user-error');
+const sendButton = sendForm.querySelector('button[type="submit"]');
+function setChoices(field, list, hint, label) {
+  field.replaceChildren(new Option(hint,''));
+  for (const item of list) field.add(new Option(label(item),item.id));
+  if (list.length === 1) field.value = list[0].id;
+}
+document.querySelector('#users-table').addEventListener('click', event => {
+  const button = event.target.closest('[data-send-user]');
+  if (!button || !liveMode || sendButton.disabled) return;
+  const user = state.users.find(item => item.id === button.dataset.sendUser);
+  if (!user?.phones?.length || user.state === 'disabled') return;
+  const servers = state.servers.filter(item => item.provisioned_at && item.status === 'online');
+  if (!servers.length) return showToast('Сначала настройте сервер WireGuard и включите его.');
+  sendForm.reset();
+  sendError.textContent = '';
+  document.querySelector('#send-user-address').textContent = user.name + ' · ' + user.email;
+  setChoices(sendForm.elements.phoneId, user.phones, 'Выберите iPhone', phoneLabel);
+  setChoices(sendForm.elements.serverId, servers, 'Выберите сервер', item => item.name);
+  sendForm.elements.profile.value = ('НЕОСЬ · ' + user.name).slice(0,60);
+  sendDialog.showModal();
+});
+for (const button of sendDialog.querySelectorAll('[data-close-send]')) {
+  button.onclick = () => { if (!sendButton.disabled) sendDialog.close(); };
+}
+sendDialog.addEventListener('cancel', event => { if (sendButton.disabled) event.preventDefault(); });
+sendDialog.addEventListener('close', () => {
+  sendForm.reset();
+  sendForm.elements.password.value = '';
+  sendForm.elements.phoneId.replaceChildren();
+  sendForm.elements.serverId.replaceChildren();
+  document.querySelector('#send-user-address').textContent = '';
+  sendError.textContent = '';
+});
+sendForm.addEventListener('submit',async event => {
+  event.preventDefault();
+  if (!liveMode || sendButton.disabled || !sendForm.reportValidity()) return;
+  const fields = sendForm.elements;
+  const path = '/admin/servers/' + encodeURIComponent(fields.serverId.value) + '/peers';
+  const body = {deviceType:'iphone', phoneId:fields.phoneId.value, name:fields.profile.value.trim(), password:fields.password.value};
+  fields.password.value = '';
+  sendButton.disabled = true;
+  sendButton.textContent = 'Отправляем…';
+  sendError.textContent = '';
+  try {
+    await apiRequest(path,{method:'POST',body});
+    sendDialog.close();
+    showToast('Профиль отправлен. Откройте НЕОСЬ на iPhone.');
+    loadLiveData().catch(() => {});
+  } catch (error) {
+    sendError.textContent = error.message || 'Не удалось отправить профиль.';
+  } finally {
+    body.password = '';
+    sendButton.disabled = false;
+    sendButton.textContent = 'Отправить';
+  }
+});
+document.querySelector('#unassigned-table').addEventListener('click', event => {
+  const button = event.target.closest('[data-unassigned]');
+  if (!button || !liveMode) return;
+  const peer = state.unassigned?.find(row => row.id === button.dataset.unassigned);
+  if (!peer) return;
+  assigningPeerOwner = {id:peer.id,serverId:peer.server_id};
+  document.querySelector('#assign-peer-owner-note').textContent = 'Устройство «' + peer.name + '» · ' + peer.server_name;
+  document.querySelector('#assign-peer-owner-form').reset();
+  document.querySelector('#assign-peer-owner-dialog').showModal();
+});
+
 function openPage(page) {
   if (!pageTitles[page]) return;
   document.querySelectorAll('.page').forEach((section) => section.classList.toggle('active', section.id === `page-${page}`));
   document.querySelectorAll('.nav-item').forEach((button) => button.classList.toggle('active', button.dataset.page === page));
   document.querySelector('#top-title').textContent = pageTitles[page];
   location.hash = page;
+  if (page === 'users') refreshPeople();
 }
 
 document.querySelectorAll('.nav-item').forEach((button) => button.addEventListener('click', () => openPage(button.dataset.page)));
@@ -644,7 +783,7 @@ async function refreshPhones() {
     const previous = phoneSelect.value;
     phoneSelect.replaceChildren(new Option(phones.length ? 'Выберите iPhone' : 'Сначала привяжите iPhone', ''));
     for (const phone of phones) {
-      const option = new Option(`${phone.label} · ${phone.email} · ${phone.id.slice(0,6)}`,phone.id);
+      const option = new Option(`${phoneLabel(phone)} · ${phone.email}`,phone.id);
       phoneSelect.add(option);
     }
     if (phones.some(p => p.id === pendingPhone)) {
@@ -695,6 +834,7 @@ function updateDeviceTypeCopy() {
   phoneSelect.disabled = !air;
   form.elements.ownerName.closest('.form-row').hidden = air;
   form.elements.ownerName.disabled = form.elements.ownerEmail.disabled = air;
+  form.elements.ownerName.required = form.elements.ownerEmail.required = !air && form.elements.deviceType.value !== 'mobile';
   form.querySelector('[type=submit]').textContent = air ? 'Отправить' : 'Создать профиль';
   phoneMessage.textContent = '';
   const subnetField = form.querySelector('.router-lan-subnet-field');
@@ -714,7 +854,7 @@ function updateDeviceTypeCopy() {
   }
   document.querySelector('#device-type-note').textContent = isRouter
     ? 'Укажите локальную подсеть Keenetic в формате 192.168.1.0/24. VPS добавит её в AllowedIPs и настроит обратный маршрут. Профиль роутера будет создан с MTU 1280 и полным IPv4-маршрутом через туннель. После создания скачайте .conf и импортируйте его в Keenetic: «Другие подключения» → «WireGuard» → «Импорт из файла». IPv6 через этот VPS не идёт. Приватный ключ показывается один раз.'
-    : 'Укажите того, кому выдаёте QR-профиль. Если аккаунта с таким email ещё нет, он появится в списке пользователей как «Ожидает регистрации». При регистрации в НЕОСЬ нужно использовать этот же email. SSH-пароль нужен только для этой операции; приватный ключ показывается один раз.';
+    : 'Для НЕОСЬ оставьте оба поля владельца пустыми. Приложение запросит почту при сканировании QR. Для других приложений заполните имя и почту сейчас.';
 }
 
 document.querySelector('#device-form').elements.deviceType.addEventListener('change', updateDeviceTypeCopy);
@@ -728,8 +868,8 @@ async function refreshDeviceList() {
   const stateLabel = { recent: 'НЕДАВНЕЕ ПОДКЛЮЧЕНИЕ', previous: 'ПОДКЛЮЧАЛОСЬ РАНЬШЕ', never: 'ЕЩЁ НЕ ПОДКЛЮЧАЛОСЬ', unknown: 'СТАТУС НЕИЗВЕСТЕН', revoked: 'ДОСТУП ОТОЗВАН' };
   list.innerHTML = peers.length ? peers.map((peer) => {
     const ownerLine = peer.user_email
-      ? `${peer.user_name || 'Пользователь'} · ${peer.user_email}${peer.user_state === 'pending' ? ' · ожидает регистрации в НЕОСЬ' : ''}`
-      : 'Владелец не указан';
+      ? `${peer.user_name || 'Пользователь'} · ${peer.user_email}${peer.qr_scan?.scanned_at ? ' · QR активирован в НЕОСЬ' : ''}`
+      : peer.qr_scan ? 'Ожидает сканирования в НЕОСЬ' : 'Владелец не указан';
     const handshakeTime = peer.last_handshake_at ? ` · ${new Date(peer.last_handshake_at).toLocaleString('ru-RU')}` : '';
     const ownerAction = peer.status === 'active' && !peer.user_email
       ? `<button class="text-action assign-peer-owner" type="button" data-id="${escapeHtml(peer.id)}">Назначить владельца</button>`
@@ -756,6 +896,11 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
     ownerEmail: form.elements.ownerEmail.value.trim(),
     password: form.elements.password.value,
   };
+  if (body.deviceType === 'mobile' && Boolean(body.ownerName) !== Boolean(body.ownerEmail)) {
+    body.password = '';
+    showToast('Заполните и имя, и почту владельца или оставьте оба поля пустыми.');
+    return;
+  }
   submit.disabled = true;
   try {
     const result = await apiRequest(`/admin/servers/${encodeURIComponent(activeDeviceServer.id)}/peers`, { method: 'POST', body });
@@ -779,7 +924,7 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
         : 'Откройте AmneziaVPN → «+» → сканирование QR-кода. Сохраните профиль сейчас. Он предназначен для одного устройства.')
       : isRouter
       ? `Профиль Keenetic готов для подсети ${result.peer.routerLanSubnet}. В нём задан MTU 1280 и весь IPv4-трафик направляется в туннель. Скачайте .conf и импортируйте его в Keenetic: «Другие подключения» → «WireGuard» → «Импорт из файла», затем включите соединение. Серверный пир и обратный маршрут для этой подсети уже добавлены на VPS; IPv6 через этот VPS не идёт.`
-      : 'Секретный ключ показан один раз. Отсканируйте QR-код WireGuard на телефоне или скачайте файл конфигурации и сохраните его в безопасном месте.';
+      : 'Откройте «Профили» в НЕОСЬ и отсканируйте QR. Если телефон ещё не привязан, введите почту. Соблюдайте конфиденциальность кода и файла. Внешние приложения не сообщают об активации.';
     document.querySelector('#download-profile').textContent = isRouter ? 'Скачать .conf для Keenetic' : 'Скачать .conf';
     document.querySelector('#profile-config').value = result.config;
     document.querySelector('#device-manager-view').hidden = true;
@@ -846,7 +991,7 @@ document.querySelector('#assign-peer-owner-form').addEventListener('submit', asy
   try {
     await apiRequest(`/admin/servers/${encodeURIComponent(assigningPeerOwner.serverId)}/peers/${encodeURIComponent(assigningPeerOwner.id)}/owner`, {
       method: 'PATCH',
-      body: { ownerName: form.elements.ownerName.value.trim(), ownerEmail: form.elements.ownerEmail.value.trim() },
+      body: { ownerName: form.elements.ownerName.value.trim(), ownerEmail: form.elements.ownerEmail.value.trim(), onlyUnassigned: true },
     });
     document.querySelector('#assign-peer-owner-dialog').close();
     await refreshDeviceList();

@@ -24,6 +24,8 @@ void main() {
     await tester.tap(find.text('ПРОФИЛИ'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Привязка по почте'), findsOneWidget);
+    expect(find.byType(TextFormField), findsOneWidget);
     expect(find.text('Привязать iPhone'), findsOneWidget);
     expect(find.text('Сканировать QR-код'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());

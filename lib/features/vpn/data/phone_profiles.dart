@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:dio/dio.dart';
@@ -71,7 +72,151 @@ class PhoneProfiles extends ChangeNotifier {
     };
   }
 
-  Future<void> sync({String? code}) async {
+  String get email => _vault?['email'] as String? ?? '';
+  String get deviceId => _vault?['device'] as String? ?? '';
+
+  static String? validateEmail(String? input) {
+    final email = (input ?? '').trim();
+    final parts = email.split('@');
+    if (email.length > 254 ||
+        parts.length != 2 ||
+        parts.first.isEmpty ||
+        parts.first.length > 64 ||
+        parts.first.startsWith('.') ||
+        parts.first.endsWith('.') ||
+        email.contains('..') ||
+        RegExp(r'[\s<>\x00-\x1f\x7f]').hasMatch(email) ||
+        !parts.last.contains('.') ||
+        parts.last
+            .split('.')
+            .any(
+              (label) =>
+                  label.isEmpty ||
+                  label.length > 63 ||
+                  label.startsWith('-') ||
+                  label.endsWith('-') ||
+                  !RegExp(r'^[\p{L}\p{N}-]+$', unicode: true).hasMatch(label),
+            )) {
+      return 'Введите адрес целиком, например name@example.com';
+    }
+    return null;
+  }
+
+  /// Send only the optional one-use receipt. The WireGuard configuration,
+  /// including the private key and endpoint, stays on the phone.
+  static String? qrReceipt(String profile) {
+    final parsed = WireGuardConfig.parse(profile);
+    if (base64Decode(parsed.serverPublicKey).length != 32 ||
+        parsed.privateKey == null ||
+        base64Decode(parsed.privateKey!).length != 32 ||
+        !RegExp(r'^.+:\d{1,5}$').hasMatch(parsed.endpoint) ||
+        int.parse(parsed.endpoint.split(':').last) < 1 ||
+        int.parse(parsed.endpoint.split(':').last) > 65535) {
+      throw const FormatException();
+    }
+    final marker = RegExp(
+      r'^# NEOS-QR: ([A-Za-z0-9_-]{43})[ \t]*\r?$',
+      multiLine: true,
+    );
+    final matches = marker.allMatches(profile);
+    if (matches.isEmpty && !profile.contains('# NEOS-QR:')) return null;
+    if (matches.length != 1) throw const FormatException();
+    return matches.single.group(1);
+  }
+
+  Future<bool> enroll({String? address, String? qrProfile}) async {
+    // Returning from the camera can trigger a simultaneous foreground refresh.
+    final syncing = _syncing;
+    if (syncing != null) await syncing;
+    if (busy) return false;
+    busy = true;
+    message = null;
+    notifyListeners();
+    try {
+      if (Uri.parse(_api.options.baseUrl).scheme != 'https') {
+        message = 'Для привязки нужен защищённый адрес панели.';
+        return false;
+      }
+      _vault ??= await _read(_vaultKey);
+      final receipt = qrProfile == null ? null : qrReceipt(qrProfile);
+      final normalized = (address ?? '').trim().toLowerCase();
+      final initial = _vault == null;
+      if (initial && validateEmail(normalized) != null) {
+        message = validateEmail(normalized);
+        return false;
+      }
+      if (!initial && qrProfile == null) return true;
+      final cached = initial ? await _read(_pendingKey) : null;
+      final device =
+          _vault ??
+          (cached?['email'] == normalized
+              ? cached!
+              : {...await _generate(), 'email': normalized});
+      if (initial) {
+        await _storage.write(key: _pendingKey, value: jsonEncode(device));
+      }
+      final response = await _api.post(
+        'enroll',
+        options: Options(
+          headers: {'Authorization': 'Bearer ${device['token']}'},
+        ),
+        data: {
+          'origin': qrProfile == null ? 'email' : 'qr',
+          'platform': Platform.isIOS
+              ? 'ios'
+              : Platform.isAndroid
+              ? 'android'
+              : 'other',
+          if (initial) 'email': normalized,
+          if (initial) 'publicKeys': (device['keys'] as Map).keys.toList(),
+          if (receipt != null) 'claim': receipt,
+        },
+      );
+      final data = response.data['data'] as Map;
+      await _save({
+        ...device,
+        'label': data['label'] as String,
+        'device': data['device'] as String,
+        if (initial) 'profiles': [],
+      });
+      if (initial) await _storage.delete(key: _pendingKey);
+      message = qrProfile == null
+          ? 'iPhone привязан. Теперь администратор может отправить профиль.'
+          : 'iPhone привязан.';
+      return true;
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      if (status == 401 && paired) {
+        await _storage.delete(key: _vaultKey);
+        _vault = null;
+      }
+      message = switch (status) {
+        400 => 'Проверьте почту и QR-код.',
+        401 => 'Привязка отключена. Введите почту повторно.',
+        404 => 'На сервере ещё нет привязки по почте. Обновите панель.',
+        409 when qrProfile != null => 'QR-код недоступен или закреплён за другим устройством. Проверьте почту или запросите новый QR-код.',
+        409 => 'Привязка отклонена. Обратитесь к администратору.',
+        429 => 'Слишком много попыток. Повторите через 10 минут.',
+        _ => 'Нет связи с панелью. Проверьте интернет и повторите.',
+      };
+    } on FormatException {
+      message = 'Проверьте QR-код WireGuard.';
+    } catch (_) {
+      message = 'Не удалось сохранить привязку. Повторите попытку.';
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+    return false;
+  }
+
+  Future<void>? _syncing;
+  Future<void> sync({String? code}) {
+    if (busy) return _syncing ?? Future<void>.value();
+    return _syncing = _refresh(code: code).whenComplete(() => _syncing = null);
+  }
+
+  Future<void> _refresh({String? code}) async {
     if (busy) return;
     busy = true;
     hasNewProfiles = false;
@@ -88,7 +233,10 @@ class PhoneProfiles extends ChangeNotifier {
           message = 'Введите все 12 символов кода из панели.';
           return;
         }
-        final pending = await _read(_pendingKey) ?? await _generate();
+        final cached = await _read(_pendingKey);
+        final pending = cached != null && !cached.containsKey('email')
+            ? cached
+            : await _generate();
         await _storage.write(key: _pendingKey, value: jsonEncode(pending));
         final response = await _api.post(
           'pair',
@@ -125,6 +273,10 @@ class PhoneProfiles extends ChangeNotifier {
           : <String, String>{};
       await _save({
         ...current,
+        if (response.data['data']['email'] is String)
+          'email': response.data['data']['email'],
+        if (response.data['data']['device'] is String)
+          'device': response.data['data']['device'],
         'keys': {...Map<String, String>.from(current['keys'] as Map), ...extra},
         'profiles': received,
       });
@@ -148,7 +300,7 @@ class PhoneProfiles extends ChangeNotifier {
         case 401:
           await _storage.delete(key: _vaultKey);
           _vault = null;
-          message = 'Привязка отключена. Запросите новый код.';
+          message = 'Привязка отключена. Введите почту для новой привязки.';
         case 403:
           message = 'Код неверный или истёк. Запросите новый в панели.';
         case 429:

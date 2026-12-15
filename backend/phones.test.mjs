@@ -8,7 +8,8 @@ import {installPhones} from './provision/phones.mjs';
 test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   const db=new Database(':memory:');
   db.pragma('foreign_keys=ON');
-  db.exec(`CREATE TABLE servers(id TEXT PRIMARY KEY,name TEXT);
+  db.exec(`CREATE TABLE users(id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, state TEXT, created_at TEXT, updated_at TEXT, devices INTEGER DEFAULT 0);
+    CREATE TABLE servers(id TEXT PRIMARY KEY,name TEXT);
     INSERT INTO servers VALUES('a','server');
     CREATE TABLE wireguard_peers(id TEXT PRIMARY KEY,name TEXT,server_id TEXT,address TEXT,status TEXT,created_at TEXT);
     INSERT INTO wireguard_peers VALUES('p','profile','a','10.77.0.2','active','now');`);
@@ -57,4 +58,96 @@ test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   assert.deepEqual((await list(a)).profiles,[]);
   await request('admin/phones/'+first.id,'admin',undefined,200,'DELETE');
   await request('v1/phones/profiles',a.token,undefined,401);
+});
+
+test('email contacts, prior pairing, QR activation, retries and denial keep identities isolated', async t => {
+  const db=new Database(':memory:');
+  db.pragma('foreign_keys=ON');
+  db.exec(`
+    CREATE TABLE users(id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, state TEXT, created_at TEXT, updated_at TEXT, devices INTEGER DEFAULT 0);
+    CREATE TABLE servers(id TEXT PRIMARY KEY,name TEXT);
+    INSERT INTO servers VALUES('a','Server A');
+    CREATE TABLE wireguard_peers(id TEXT PRIMARY KEY,name TEXT,server_id TEXT,address TEXT,status TEXT,
+      created_at TEXT,user_id TEXT,source TEXT,protocol TEXT,device_type TEXT);
+    INSERT INTO wireguard_peers VALUES('p','profile','a','10.77.0.2','active','now',NULL,'qr','wg','mobile');
+    CREATE TABLE phones(id TEXT PRIMARY KEY,label TEXT NOT NULL,owner_name TEXT NOT NULL,email TEXT NOT NULL,
+      code_hash TEXT UNIQUE,expires INTEGER NOT NULL,token_hash TEXT UNIQUE,seen INTEGER);
+    INSERT INTO phones VALUES ('legacy','Phone','Old','old@example.org',NULL,0,'old-hash',123);
+    INSERT INTO phones VALUES ('unused','Ignored','No','not-paired@example.org','some-code',123,NULL,NULL);
+    INSERT INTO users VALUES('b','Locked','blocked@example.org','disabled','now','now',0);
+    INSERT INTO users VALUES('c','Keep my name','taken@example.org','active','now','now',0);
+  `);
+  const app=express();
+  app.use(express.json());
+  const admin=(req,res,next)=>req.get('authorization')==='Bearer admin'?next():res.sendStatus(401);
+  let lookups=0;
+  const register=()=>installPhones(app,db,admin,()=>true,()=>{},()=>{
+    lookups++;
+    return {country:'Россия',city:'Владивосток'};
+  });
+  const api=register();
+  const users=()=>api.withPhones(db.prepare('SELECT * FROM users').all());
+  assert.equal(users().length,3);
+  assert.equal(users().find(u=>u.name==='Old').phones[0].origin,'code');
+  const listener=app.listen(0,'127.0.0.1');
+  t.after(()=>{listener.closeAllConnections();listener.close();db.close();});
+  await new Promise(resolve=>listener.once('listening',resolve));
+  const url='http://127.0.0.1:'+listener.address().port+'/api/';
+  const secret=()=>randomBytes(32).toString('base64url');
+  const fresh=email=>({email,publicKeys:Array.from({length:8},()=>randomBytes(32).toString('base64')),platform:'ios',origin:'email'});
+  const send=async(token,body,status=200)=>{
+    const res=await fetch(url+'v1/phones/enroll',{method:'POST',
+      headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)});
+    assert.equal(res.status,status);
+    return (await res.json()).data;
+  };
+  const token=secret(), other=secret(), claim=secret();
+  api.issueQr('p',claim);
+  const post=fresh('  Case@EXAMPLE.org ');
+  await send('missing',post,401);
+  await send(secret(),fresh('incomplete'),400);
+  await send(secret(),fresh('blocked@example.org'),409);
+  await send(secret(),{...post,origin:'qr',claim:secret()},409);
+  assert.equal(users().length,3);
+  const first=await send(token,post);
+  assert.deepEqual(await send(token,post),first);
+  await send(token,fresh('changed@example.org'),409);
+  await send(secret(),post,409);
+  const owner=()=>users().find(row=>row.email==='case@example.org');
+  assert.equal(owner().phones.length,1);
+  assert.equal(owner().state,'pending');
+  assert.equal(owner().activations.length,0);
+  await send(other,{...fresh('case@example.org'),origin:'qr',claim});
+  const activation=owner().activations[0];
+  assert.equal(users().length,4);
+  assert.equal(owner().phones.length,2);
+  assert.equal(owner().devices,1);
+  assert.equal(activation.server_name,'Server A');
+  assert.equal(activation.client,'НЕОСЬ для iPhone');
+  assert.equal(activation.city,'Владивосток');
+  assert.equal(activation.country,'Россия');
+  assert(activation.scanned_at>0);
+  assert(activation.device.startsWith('iPhone'));
+  assert.equal(db.prepare('SELECT user_id FROM wireguard_peers').get().user_id,owner().id);
+  await send(other,{origin:'qr',platform:'ios',claim});
+  assert.equal(lookups,1);
+  assert.deepEqual(owner().activations,[activation]);
+  await send(token,{origin:'qr',claim},409);
+  await send(secret(),{...fresh('other@example.org'),origin:'qr',claim},409);
+  await send(secret(),{origin:'qr',claim},401);
+  assert.equal(users().length,4);
+  const serialized=JSON.stringify(users());
+  for (const hidden of [token,other,claim,post.publicKeys[0],'claim_hash','token_hash']) assert(!serialized.includes(hidden));
+  assert.notEqual(db.prepare('SELECT claim_hash FROM phone_qr_claims').get().claim_hash,claim);
+  await send(secret(),fresh('taken@example.org'));
+  assert.equal(users().find(u=>u.id==='c').name,'Keep my name');
+  assert.equal(users().find(u=>u.id==='c').state,'active');
+  db.exec("UPDATE wireguard_peers SET status='revoked'");
+  await send(other,{origin:'qr',claim},409);
+  const pairedId=owner().phones.find(p=>p.origin==='qr').id;
+  await fetch(url+'admin/phones/'+pairedId,{method:'DELETE',headers:{authorization:'Bearer admin'}});
+  assert.equal(owner().phones.length,1);
+  assert.deepEqual(owner().activations,[activation]);
+  const again=register();
+  assert.equal(again.withPhones(db.prepare('SELECT * FROM users').all()).length,4);
 });

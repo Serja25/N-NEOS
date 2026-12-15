@@ -152,6 +152,14 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     if (!mounted || profile == null) return;
 
     try {
+      PhoneProfiles.qrReceipt(profile);
+      _inbox.message = null;
+      final accepted = await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(
+          builder: (_) => PhoneProfilesScreen(inbox: _inbox, qrProfile: profile),
+        ),
+      );
+      if (!mounted || accepted != true) return;
       final server = await VPNService.importProfile(profile);
       if (!mounted) return;
       context.read<VPNBloc>().add(VPNProfileImported(server));
@@ -159,7 +167,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         ..hideCurrentSnackBar()
         ..showSnackBar(
           const SnackBar(
-            content: Text('Профиль VPN сохранён на этом устройстве.'),
+            content: Text('Профиль сохранён. Нажмите «Активировать защиту».'),
             behavior: SnackBarBehavior.floating,
           ),
         );
