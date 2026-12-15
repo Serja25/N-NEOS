@@ -77,7 +77,17 @@ def verify(read, present):
             "wrong extension type")
     require(attrs["NSExtensionPrincipalClass"] == "WireGuardTunnel.PacketTunnelProvider",
             "wrong provider class")
-    inspect_binary(read(root + ext["CFBundleExecutable"]), present)
+    binary = read(root + ext["CFBundleExecutable"])
+    inspect_binary(binary, present)
+    require(b"flutter_wireguard_tunnel.watchdog" not in binary and
+            b"no app behind the tunnel, stopping" not in binary,
+            "extension still stops when iOS suspends the app")
+    # SwiftPM normally links the plugin into Runner. Check the separate
+    # framework as well when the app is built via CocoaPods.
+    plugin = "Frameworks/flutter_wireguard_tunnel.framework/flutter_wireguard_tunnel"
+    for executable in [app["CFBundleExecutable"]] + ([plugin] if present(plugin) else []):
+        require(b"back in front with the tunnel down" not in read(executable),
+                "Runner still controls VPN lifetime on launch and exit")
     print("Packet tunnel packaging checks passed. Verify entitlements after signing.")
 
 
@@ -91,4 +101,3 @@ if __name__ == "__main__":
             prefix = "Payload/Runner.app/"
             files = {f.filename for f in ipa.infolist() if f.file_size and not f.is_dir()}
             verify(lambda name: ipa.read(prefix + name), lambda name: prefix + name in files)
-

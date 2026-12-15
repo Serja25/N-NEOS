@@ -1,0 +1,128 @@
+"""Build the iOS WireGuard plugin with a tunnel lifetime independent of Flutter.
+
+Run from the app after flutter pub get. Only a private project copy is edited.
+The pub cache and the extension's WireGuard implementation are never modified.
+"""
+import hashlib
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from urllib.parse import urljoin, urlsplit
+from urllib.request import url2pathname
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = "flutter_wireguard_tunnel"
+LOCAL = Path(".neos-ios") / PACKAGE
+OVERRIDE = f"dependency_overrides:\n  {PACKAGE}:\n    path: {LOCAL.as_posix()}\n"
+HOST = Path("ios/flutter_wireguard_tunnel/Sources/flutter_wireguard_tunnel/FlutterWireguardTunnelPlugin.swift")
+PROVIDER = Path("ios/WireGuardTunnelKit/Sources/WireGuardTunnelKit/WireGuardTunnelProvider.swift")
+# SHA-256 of the unmodified Swift sources in flutter_wireguard_tunnel 0.1.3.
+ORIGINAL = {
+    HOST: "57d19adf3c2acc05fd0a4c23e92bbdeca0c71e6da4a56f6feb762b80bf170cfa",
+    PROVIDER: "b7664f6d4d6d5d66db42c6b5fd80fde32fbb53395bd2bfb3b24cb4d65f6ac214",
+}
+
+
+def resolved_plugin(root):
+    config = root / ".dart_tool/package_config.json"
+    packages = json.loads(config.read_text(encoding="utf-8"))["packages"]
+    item = next((p for p in packages if p["name"] == PACKAGE), None)
+    if not item:
+        raise SystemExit("Run flutter pub get before preparing the iOS tunnel.")
+    uri = urlsplit(urljoin(config.as_uri(), item["rootUri"]))
+    if uri.scheme != "file" or uri.netloc:
+        raise SystemExit("Expected a local Flutter plugin directory.")
+    return Path(url2pathname(uri.path)).resolve()
+
+
+def remove_region(text, start, end):
+    first = text.index(start)
+    return text[:first] + text[text.index(end, first):]
+
+
+def patch_host(text):
+    # Keep explicit down, profile replacement and failed-start cleanup. Do not
+    # retain private start options in Runner or restart after a Settings stop.
+    text = remove_region(text, "  /// Once per process", "  /// The app's packet tunnel")
+    text = remove_region(text, "  private var terminateObserver:", "  public static func register(")
+    text = remove_region(text, "  override init()", "  public func handle(")
+    text = remove_region(text, "  /// Pings the extension", "  private func stop(")
+    text = text.replace("    Self.upRequested = true\n", "")
+    text = text.replace("    Self.upRequested = false\n", "")
+    text = text.replace("              self.tunnelWanted(manager, options)\n", "")
+    text = text.replace("    tunnelWanted(nil, nil)\n", "")
+    return text.replace("    proto.serverAddress = name",
+                        "    proto.serverAddress = name\n    proto.disconnectOnSleep = false")
+
+
+def patch_provider(text):
+    # iOS suspends Runner normally. Only NetworkExtension owns the tunnel.
+    text = remove_region(text, "  /// The app pings", "  private let log")
+    text = remove_region(text, "  private let watchdogQueue", "  private lazy var adapter")
+    text = text.replace("[weak self, log] error in", "[log] error in")
+    text = text.replace("      } else {\n        self?.startWatchdog()\n", "")
+    text = remove_region(text, "    watchdogQueue.sync {", "    adapter.stop {")
+    return remove_region(text, "  open override func handleAppMessage(", "  private static func configuration(")
+
+
+def check_sources(host, provider):
+    forbidden = ("watchdog", "appSilenceLimit", "cancelTunnelWithError", "heartbeat",
+                 "tunnelWanted", "upRequested", "cleanedUpAtLaunch", "restartIfDropped",
+                 "willTerminateNotification", "didBecomeActiveNotification")
+    if any(value in host + provider for value in forbidden):
+        raise SystemExit("VPN is still coupled to the application lifecycle.")
+    if not all(value in host for value in (
+        "proto.disconnectOnSleep = false", 'case "down":', "self.stop(manager.connection)",
+        "connection.stopVPNTunnel()", "connection.startVPNTunnel(options: options)",
+    )) or not all(value in provider for value in (
+        "adapter.start(", "adapter.stop {", "completionHandler(error)", "completionHandler()",
+    )):
+        raise SystemExit("Incomplete iOS tunnel implementation.")
+
+
+def prepare(root):
+    override = root / "pubspec_overrides.yaml"
+    if override.is_symlink() or (override.exists() and override.read_text(encoding="utf-8") != OVERRIDE):
+        raise SystemExit("Existing pubspec_overrides.yaml left unchanged. Resolve local overrides first.")
+    source = resolved_plugin(root)
+    target = root / LOCAL
+    if target.resolve() != target or override.resolve() != override:
+        raise SystemExit("Refusing to edit a linked build directory.")
+    if source != target:
+        edits = {}
+        for file, transform in ((HOST, patch_host), (PROVIDER, patch_provider)):
+            original = (source / file).read_text(encoding="utf-8")
+            if hashlib.sha256(original.encode()).hexdigest() != ORIGINAL[file]:
+                raise SystemExit(f"Unexpected {file.name}. Review plugin changes before building.")
+            edits[file] = transform(original)
+        check_sources(edits[HOST], edits[PROVIDER])
+        # Copy only the platform and package files used by Flutter. Keep the
+        # original MIT notices and the upstream setup_ios tool in this copy.
+        target.mkdir(parents=True, exist_ok=True)
+        for folder in ("lib", "ios", "android", "bin"):
+            shutil.copytree(source / folder, target / folder, dirs_exist_ok=True)
+        for name in ("pubspec.yaml", "LICENSE"):
+            shutil.copyfile(source / name, target / name)
+        for file, patched in edits.items():
+            (target / file).write_text(patched, encoding="utf-8")
+        override.write_text(OVERRIDE, encoding="utf-8")
+    check_sources((target / HOST).read_text(encoding="utf-8"),
+                  (target / PROVIDER).read_text(encoding="utf-8"))
+    return target
+
+
+def main():
+    target = prepare(ROOT)
+    subprocess.run(["flutter", "pub", "get", "--offline"], cwd=ROOT, check=True)
+    if resolved_plugin(ROOT) != target:
+        raise SystemExit("Flutter did not select the local iOS plugin.")
+    subprocess.run(["dart", "run", f"{PACKAGE}:setup_ios"], cwd=ROOT, check=True)
+    if (ROOT / PROVIDER).read_bytes() != (target / PROVIDER).read_bytes():
+        raise SystemExit("Xcode did not receive the prepared packet tunnel.")
+    print("WireGuard is independent of Runner. Manual disconnect is enabled.")
+
+
+if __name__ == "__main__":
+    main()
