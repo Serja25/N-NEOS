@@ -2,6 +2,14 @@ name: iOS-ipa-build
 
 on:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: "Mac for the iPhone build"
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-26-intel
   push:
     branches: [main]
     paths: [".github/workflows/ios-ipa-build.yml"]
@@ -13,8 +21,11 @@ jobs:
   build-ios:
     name: iOS Build
     # Only the approved transition from the previous main revision builds on push.
-    if: github.event_name == 'workflow_dispatch' || (github.event.before == 'f66f0ed35fae094967b20a427aba446c5e1c1c84' && startsWith(github.event.head_commit.message, 'Deliver WireGuard profiles to paired iPhones'))
-    runs-on: macos-latest
+    if: github.event_name == 'workflow_dispatch' || (github.event.before == 'de136990bd72c09aeb9795b424e68d2f4f940f5c' && startsWith(github.event.head_commit.message, 'Retry iPhone build on an alternate Mac'))
+    runs-on: ${{ github.event_name == 'push' && 'macos-26-intel' || inputs.mac || 'macos-latest' }}
+    concurrency:
+      group: neos-ipa-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -80,11 +91,13 @@ jobs:
           zip -q -r -9 FlutterIpaExport.ipa Payload
         working-directory: build/ios/iphoneos
 
-      - name: Save unsigned IPA for this branch only
-        if: github.ref != 'refs/heads/main'
+      - name: Verify the packaged IPA
+        run: python3 ios/verify_tunnel.py build/ios/iphoneos/FlutterIpaExport.ipa
+
+      - name: Keep a downloadable copy of the new unsigned IPA
         uses: actions/upload-artifact@v7
         with:
-          name: NEOS-iPhone-background
+          name: NEOS-iPhone-${{ github.run_id }}-${{ github.run_attempt }}
           path: build/ios/iphoneos/FlutterIpaExport.ipa
           if-no-files-found: error
           compression-level: 0
@@ -102,7 +115,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v7
         with:
-          name: NEOS-before-update-${{ github.run_id }}
+          name: NEOS-before-update-${{ github.run_id }}-${{ github.run_attempt }}
           path: previous/FlutterIpaExport.ipa
           compression-level: 0
           if-no-files-found: error
@@ -116,7 +129,6 @@ jobs:
         run: |
           set -euo pipefail
           file=build/ios/iphoneos/FlutterIpaExport.ipa
-          python3 ios/verify_tunnel.py "$file"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           rollback() {
             trap - ERR
