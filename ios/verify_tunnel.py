@@ -1,5 +1,6 @@
 """Validate the NEOS packet tunnel in an unsigned iPhone app or exported IPA."""
 import plistlib
+import posixpath
 import struct
 import sys
 import zipfile
@@ -11,30 +12,62 @@ def require(condition, reason):
         raise SystemExit("VPN extension: " + reason)
 
 
-def inspect_binary(data):
+EXTENSION = "PlugIns/WireGuardTunnel.appex"
+
+
+def framework_directories(paths):
+    # In the extension executable both tokens refer to the .appex directory.
+    # Use POSIX paths even when reading an IPA on Windows.
+    for path in paths:
+        token, _, suffix = path.partition("/")
+        if token in ("@executable_path", "@loader_path"):
+            directory = posixpath.normpath(posixpath.join(EXTENSION, suffix))
+            if directory in ("Frameworks", EXTENSION + "/Frameworks"):
+                yield directory
+
+
+def inspect_binary(data, present):
+    require(len(data) >= 32, "truncated Mach-O header")
     if data.startswith(b"\xca\xfe\xba\xbe"):
-        for i in range(struct.unpack_from(">I", data, 4)[0]):
+        count = struct.unpack_from(">I", data, 4)[0]
+        require(0 < count <= (len(data) - 8) // 20, "invalid architecture table")
+        for i in range(count):
             off, length = struct.unpack_from(">II", data, 16 + 20 * i)
-            inspect_binary(data[off:off + length])
+            require(off >= 8 + count * 20 and off + length <= len(data), "invalid architecture")
+            inspect_binary(data[off:off + length], present)
         return
     require(data[:4] == b"\xcf\xfa\xed\xfe", "expected 64-bit Mach-O")
     paths, deps = set(), set()
     offset = 32
-    for _ in range(struct.unpack_from("<I", data, 16)[0]):
+    count, size_of_commands = struct.unpack_from("<II", data, 16)
+    end = offset + size_of_commands
+    require(end <= len(data), "truncated load commands")
+    for _ in range(count):
+        require(offset + 8 <= end, "truncated load command")
         command, size = struct.unpack_from("<II", data, offset)
-        require(size >= 8 and offset + size <= len(data), "invalid load command")
+        require(size >= 8 and offset + size <= end, "invalid load command")
         if command in (0x8000001C, 0xC, 0x8000001F):
+            require(size >= 12, "invalid library command")
             start = struct.unpack_from("<I", data, offset + 8)[0]
+            require(12 <= start < size, "invalid library name offset")
             text = data[offset + start:offset + size].split(b"\0")[0].decode()
             (paths if command == 0x8000001C else deps).add(text)
         offset += size
+    require(offset == end, "load command count does not match header")
+    directories = set(framework_directories(paths))
     frameworks = sorted(d for d in deps if d.startswith("@rpath/") and ".framework/" in d)
-    require(not frameworks, "unexpected dynamic app dependencies: " + ", ".join(frameworks))
-    require("@executable_path/../../Frameworks" in paths, "missing parent app Frameworks runpath")
+    missing = []
+    for dependency in frameworks:
+        relative = dependency[len("@rpath/"):]
+        require(not {"", ".", ".."}.intersection(relative.split("/")), "invalid framework path")
+        if not any(present(folder + "/" + relative) for folder in directories):
+            missing.append(dependency)
+    require(not missing, "unresolved frameworks: " + ", ".join(missing))
+    require("Frameworks" in directories, "missing parent app Frameworks runpath")
 
 
-def verify(read):
-    root = "PlugIns/WireGuardTunnel.appex/"
+def verify(read, present):
+    root = EXTENSION + "/"
     app = plistlib.loads(read("Info.plist"))
     ext = plistlib.loads(read(root + "Info.plist"))
     require(ext["CFBundleIdentifier"] == app["CFBundleIdentifier"] + ".WireGuardTunnel",
@@ -44,15 +77,18 @@ def verify(read):
             "wrong extension type")
     require(attrs["NSExtensionPrincipalClass"] == "WireGuardTunnel.PacketTunnelProvider",
             "wrong provider class")
-    inspect_binary(read(root + ext["CFBundleExecutable"]))
+    inspect_binary(read(root + ext["CFBundleExecutable"]), present)
     print("Packet tunnel packaging checks passed. Verify entitlements after signing.")
 
 
 if __name__ == "__main__":
     path = Path(sys.argv[1])
     if path.is_dir():
-        verify(lambda name: (path / name).read_bytes())
+        verify(lambda name: (path / name).read_bytes(),
+               lambda name: (path / name).is_file() and (path / name).stat().st_size > 0)
     else:
         with zipfile.ZipFile(path) as ipa:
-            verify(lambda name: ipa.read("Payload/Runner.app/" + name))
+            prefix = "Payload/Runner.app/"
+            files = {f.filename for f in ipa.infolist() if f.file_size and not f.is_dir()}
+            verify(lambda name: ipa.read(prefix + name), lambda name: prefix + name in files)
 
