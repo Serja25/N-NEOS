@@ -1,3 +1,5 @@
+import 'package:neos/core/appearance.dart';
+
 import 'dart:convert';
 import 'dart:math';
 import 'dart:io';
@@ -97,7 +99,10 @@ class PhoneProfiles extends ChangeNotifier {
                   label.endsWith('-') ||
                   !RegExp(r'^[\p{L}\p{N}-]+$', unicode: true).hasMatch(label),
             )) {
-      return 'Введите адрес целиком, например name@example.com';
+      return tr(
+        'Введите адрес целиком, например name@example.com',
+        'Enter a complete email address, e.g. name@example.com',
+      );
     }
     return null;
   }
@@ -134,7 +139,10 @@ class PhoneProfiles extends ChangeNotifier {
     notifyListeners();
     try {
       if (Uri.parse(_api.options.baseUrl).scheme != 'https') {
-        message = 'Для привязки нужен защищённый адрес панели.';
+        message = tr(
+          'Для привязки нужен защищённый адрес панели.',
+          'Pairing requires HTTPS.',
+        );
         return false;
       }
       _vault ??= await _read(_vaultKey);
@@ -181,8 +189,11 @@ class PhoneProfiles extends ChangeNotifier {
       });
       if (initial) await _storage.delete(key: _pendingKey);
       message = qrProfile == null
-          ? 'iPhone привязан. Теперь администратор может отправить профиль.'
-          : 'iPhone привязан.';
+          ? tr(
+              'iPhone привязан. Теперь администратор может отправить профиль.',
+              'iPhone paired. Your administrator can now send a profile.',
+            )
+          : tr('iPhone привязан.', 'iPhone paired.');
       return true;
     } on DioException catch (error) {
       final status = error.response?.statusCode;
@@ -191,18 +202,42 @@ class PhoneProfiles extends ChangeNotifier {
         _vault = null;
       }
       message = switch (status) {
-        400 => 'Проверьте почту и QR-код.',
-        401 => 'Привязка отключена. Введите почту повторно.',
-        404 => 'На сервере ещё нет привязки по почте. Обновите панель.',
-        409 when qrProfile != null => 'QR-код недоступен или закреплён за другим устройством. Проверьте почту или запросите новый QR-код.',
-        409 => 'Привязка отклонена. Обратитесь к администратору.',
-        429 => 'Слишком много попыток. Повторите через 10 минут.',
-        _ => 'Нет связи с панелью. Проверьте интернет и повторите.',
+        400 => tr('Проверьте почту и QR-код.', 'Check email and QR code.'),
+        401 => tr(
+          'Привязка отключена. Введите почту повторно.',
+          'Pairing disabled. Enter email again.',
+        ),
+        404 => tr(
+          'На сервере ещё нет привязки по почте. Обновите панель.',
+          'Update the admin panel to enable email pairing.',
+        ),
+        409 when qrProfile != null => tr(
+          'QR-код недоступен или закреплён за другим устройством. Проверьте почту или запросите новый QR-код.',
+          'QR unavailable or already assigned. Check your email or request a new QR.',
+        ),
+        409 => tr(
+          'Привязка отклонена. Обратитесь к администратору.',
+          'Pairing declined. Contact your administrator.',
+        ),
+        429 => tr(
+          'Слишком много попыток. Повторите через 10 минут.',
+          'Too many attempts. Retry in 10 minutes.',
+        ),
+        _ => tr(
+          'Нет связи с панелью. Проверьте интернет и повторите.',
+          'Panel unavailable. Check your connection.',
+        ),
       };
     } on FormatException {
-      message = 'Проверьте QR-код WireGuard.';
+      message = tr(
+        'Проверьте QR-код WireGuard.',
+        'Check the WireGuard QR code.',
+      );
     } catch (_) {
-      message = 'Не удалось сохранить привязку. Повторите попытку.';
+      message = tr(
+        'Не удалось сохранить привязку. Повторите попытку.',
+        'Could not save pairing. Try again.',
+      );
     } finally {
       busy = false;
       notifyListeners();
@@ -230,7 +265,10 @@ class PhoneProfiles extends ChangeNotifier {
       if (_vault == null && code != null) {
         final normalized = code.toUpperCase().replaceAll(RegExp(r'[\s-]'), '');
         if (!RegExp(r'^[A-F0-9]{12}$').hasMatch(normalized)) {
-          message = 'Введите все 12 символов кода из панели.';
+          message = tr(
+            'Введите все 12 символов кода из панели.',
+            'Enter all 12 characters.',
+          );
           return;
         }
         final cached = await _read(_pendingKey);
@@ -283,7 +321,10 @@ class PhoneProfiles extends ChangeNotifier {
       final added = received.where((p) => !oldIds.contains(p['id'])).length;
       if (added > 0) {
         hasNewProfiles = true;
-        message = 'Новых профилей: $added. Выберите профиль в списке.';
+        message = tr(
+          'Новых профилей: $added. Выберите профиль в списке.',
+          'New profiles: $added. Choose one from the list.',
+        );
       }
       if (received.isNotEmpty || extra.isNotEmpty) {
         await _api.post(
@@ -300,16 +341,31 @@ class PhoneProfiles extends ChangeNotifier {
         case 401:
           await _storage.delete(key: _vaultKey);
           _vault = null;
-          message = 'Привязка отключена. Введите почту для новой привязки.';
+          message = tr(
+            'Привязка отключена. Введите почту для новой привязки.',
+            'Pairing disabled. Enter email to pair again.',
+          );
         case 403:
-          message = 'Код неверный или истёк. Запросите новый в панели.';
+          message = tr(
+            'Код неверный или истёк. Запросите новый в панели.',
+            'Code invalid or expired. Request a new one.',
+          );
         case 429:
-          message = 'Слишком много попыток. Повторите через 10 минут.';
+          message = tr(
+            'Слишком много попыток. Повторите через 10 минут.',
+            'Too many attempts. Retry in 10 minutes.',
+          );
         default:
-          message = 'Синхронизация не завершена. Проверьте подключение и обновите список.';
+          message = tr(
+            'Синхронизация не завершена. Проверьте подключение и обновите список.',
+            'Sync incomplete. Check your connection and refresh.',
+          );
       }
     } catch (_) {
-      message = 'Не удалось сохранить профили на iPhone. Повторите позже.';
+      message = tr(
+        'Не удалось сохранить профили на iPhone. Повторите позже.',
+        'Could not save profiles. Try again later.',
+      );
     } finally {
       busy = false;
       notifyListeners();

@@ -1,3 +1,8 @@
+import 'package:neos/core/appearance.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -24,7 +29,7 @@ class ReactorHomeScreen extends StatefulWidget {
 
 class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
-  final _inbox = PhoneProfiles();
+  var _inbox = PhoneProfiles();
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -32,14 +37,17 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   }
 
   Future<void> _syncPhone() async {
-    if (_inbox.busy) return;
+    if (_inbox.busy || _resetting) return;
     await _inbox.sync();
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     if (_inbox.hasNewProfiles) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Доступны профили НЕОСЬ'),
-          action: SnackBarAction(label: 'Открыть', onPressed: _openProfiles),
+          content: Text(tr('Доступны профили НЕОСЬ', 'New НЕОСЬ profiles')),
+          action: SnackBarAction(
+            label: tr('Открыть', 'Open'),
+            onPressed: _openProfiles,
+          ),
         ),
       );
     }
@@ -54,8 +62,13 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     final state = context.read<VPNBloc>().state;
     if (state.isConnected || state.isConnecting) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Сначала отключите VPN для смены профиля.'),
+        SnackBar(
+          content: Text(
+            tr(
+              'Сначала отключите VPN для смены профиля.',
+              'Disconnect VPN before changing profiles.',
+            ),
+          ),
         ),
       );
       return;
@@ -66,15 +79,24 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       if (!mounted) return;
       context.read<VPNBloc>().add(VPNProfileImported(server));
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Профиль выбран. Нажмите «Активировать защиту».'),
+        SnackBar(
+          content: Text(
+            tr(
+              'Профиль выбран. Нажмите на ядро.',
+              'Profile selected. Tap the core.',
+            ),
+          ),
         ),
       );
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Не удалось выбрать профиль.')),
-        );
+        SnackBar(
+          content: Text(
+            tr('Не удалось выбрать профиль.', 'Could not select profile.'),
+          ),
+        ),
+      );
     }
   }
 
@@ -156,7 +178,8 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       _inbox.message = null;
       final accepted = await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
-          builder: (_) => PhoneProfilesScreen(inbox: _inbox, qrProfile: profile),
+          builder: (_) =>
+              PhoneProfilesScreen(inbox: _inbox, qrProfile: profile),
         ),
       );
       if (!mounted || accepted != true) return;
@@ -166,8 +189,13 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('Профиль сохранён. Нажмите «Активировать защиту».'),
+          SnackBar(
+            content: Text(
+              tr(
+                'Профиль сохранён. Нажмите на ядро.',
+                'Profile saved. Tap the core.',
+              ),
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -176,8 +204,13 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('QR-код не удалось сохранить. Проверьте профиль сервера.'),
+          SnackBar(
+            content: Text(
+              tr(
+                'QR-код не удалось сохранить. Проверьте профиль сервера.',
+                'Cannot save QR. Check the server profile.',
+              ),
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -201,37 +234,69 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   Widget build(BuildContext context) {
     final neos = NeosTheme();
 
-    return BlocListener<VPNBloc, VPNState>(
-      listener: (context, state) {
-        if (state.isConnected && !_showConnectionConfirmed) {
-          _showConnectionSuccess();
-        }
-      },
-      child: Scaffold(
-        backgroundColor: neos.voidBlack,
-        body: Stack(
-          children: [
-            // Фон: сканирующие линии + частицы + цифровой шум
-            _buildBackground(neos),
+    return ValueListenableBuilder<int>(
+      valueListenable: appearance,
+      builder: (_, rev, child) => BlocListener<VPNBloc, VPNState>(
+        listenWhen: (old, next) => old.status != next.status,
+        listener: (context, state) {
+          if (state.isConnected && !_showConnectionConfirmed) {
+            _showConnectionSuccess();
+          }
+        },
+        child: Scaffold(
+          backgroundColor: neos.voidBlack,
+          body: Stack(
+            children: [
+              // Фон: сканирующие линии + частицы + цифровой шум
+              _buildBackground(neos),
 
-            // Голографическая карта мира
-            _buildHolographicMap(neos),
+              // Голографическая карта мира
+              _buildHolographicMap(neos),
 
-            // Центральный энергетический портал
-            Center(child: _buildEnergyPortal(neos)),
+              // Центральный энергетический портал
+              Center(
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    IgnorePointer(child: _buildEnergyPortal(neos)),
+                    BlocBuilder<VPNBloc, VPNState>(
+                      builder: (context, state) => Semantics(
+                        button: true,
+                        enabled: !state.isConnecting,
+                        label: state.isConnected
+                            ? tr('Отключить VPN', 'Disconnect VPN')
+                            : tr('Включить VPN', 'Connect VPN'),
+                        child: GestureDetector(
+                          key: const Key('portal'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: state.isConnecting
+                              ? null
+                              : () => _onConnectPressed(context, state),
+                          child: const SizedBox.square(dimension: 112),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
 
-            // Верхняя панель: статус + сервер
-            _buildTopPanel(neos),
+              // Верхняя панель: статус + сервер
+              _buildTopPanel(neos),
 
-            // Нижняя панель: кнопка подключения + статистика
-            _buildBottomPanel(neos),
+              // Нижняя панель: кнопка подключения + статистика
+              _buildBottomPanel(neos),
 
-            // Анимация волны подключения
-            _buildConnectionWave(neos),
-
-            // Оверлей "ЗАЩИЩЁННОЕ СОЕДИНЕНИЕ УСТАНОВЛЕНО"
-            if (_showConnectionConfirmed) _buildConnectionConfirmedOverlay(neos),
-          ],
+              // Анимация волны подключения
+              IgnorePointer(child: _buildConnectionWave(neos)),
+              if (_resetting)
+                const Positioned.fill(
+                  child: ModalBarrier(
+                    dismissible: false,
+                    color: Colors.black54,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -272,8 +337,12 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                 gradient: RadialGradient(
                   colors: [
                     _isOnline
-                        ? neos.iceBlue.withValues(alpha: 0.12 * _pulseController.value)
-                        : neos.electricPurple.withValues(alpha: 0.12 * _pulseController.value),
+                        ? neos.iceBlue.withValues(
+                            alpha: 0.12 * _pulseController.value,
+                          )
+                        : neos.electricPurple.withValues(
+                            alpha: 0.12 * _pulseController.value,
+                          ),
                     Colors.transparent,
                   ],
                 ),
@@ -323,7 +392,10 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           alignment: Alignment.center,
           children: [
             // Внешние орбитальные кольца (3 слоя)
-            ...List.generate(3, (i) => _buildOrbitRing(i, isOnline, isConnecting, neos)),
+            ...List.generate(
+              3,
+              (i) => _buildOrbitRing(i, isOnline, isConnecting, neos),
+            ),
 
             // Магнитное поле / пульсация
             _buildMagneticField(isOnline, neos),
@@ -342,7 +414,12 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     );
   }
 
-  Widget _buildOrbitRing(int index, bool isOnline, bool isConnecting, NeosTheme neos) {
+  Widget _buildOrbitRing(
+    int index,
+    bool isOnline,
+    bool isConnecting,
+    NeosTheme neos,
+  ) {
     final size = 170.0 + index * 50.0;
     final speed = 1.0 + index * 0.25;
     final baseColor = isOnline ? neos.iceBlue : neos.electricPurple;
@@ -350,14 +427,26 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     return AnimatedBuilder(
       animation: _reactorController,
       builder: (_, __) => Transform.rotate(
-        angle: _reactorController.value * 2 * math.pi * speed * (index.isEven ? 1 : -1),
+        angle:
+            _reactorController.value *
+            2 *
+            math.pi *
+            speed *
+            (index.isEven ? 1 : -1),
         child: Container(
           width: size,
           height: size,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             border: Border.all(
-              color: baseColor.withValues(alpha: 0.12 + 0.08 * math.sin(_reactorController.value * 4 * math.pi + index)),
+              color: baseColor.withValues(
+                alpha:
+                    0.12 +
+                    0.08 *
+                        math.sin(
+                          _reactorController.value * 4 * math.pi + index,
+                        ),
+              ),
               width: 1.5,
             ),
           ),
@@ -406,50 +495,56 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
     return AnimatedBuilder(
       animation: _pulseController,
-      builder: (_, __) => Container(
-        width: 88,
-        height: 88,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: RadialGradient(
-            colors: [
-              coreColor,
-              coreColor.withValues(alpha: 0.8),
-              secondaryColor.withValues(alpha: 0.4),
-              Colors.transparent,
+      builder: (_, __) =>
+          Container(
+            width: 88,
+            height: 88,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(
+                colors: [
+                  coreColor,
+                  coreColor.withValues(alpha: 0.8),
+                  secondaryColor.withValues(alpha: 0.4),
+                  Colors.transparent,
+                ],
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: glowColor.withValues(
+                    alpha: 0.5 * (isConnecting ? 1.0 : _pulseController.value),
+                  ),
+                  blurRadius: 50,
+                  spreadRadius: 20,
+                ),
+                BoxShadow(
+                  color: glowColor.withValues(alpha: 0.25),
+                  blurRadius: 100,
+                  spreadRadius: 40,
+                ),
+              ],
+            ),
+            child: Center(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 600),
+                transitionBuilder: (child, animation) =>
+                    ScaleTransition(scale: animation, child: child),
+                child: Icon(
+                  isOnline
+                      ? Icons.shield_rounded
+                      : Icons.power_settings_new_rounded,
+                  key: ValueKey(isOnline),
+                  color: Colors.white,
+                  size: 36,
+                ),
+              ),
+            ),
+          ).animate(
+            effects: [
+              if (isConnecting)
+                ShakeEffect(duration: 500.ms, offset: const Offset(8, 0)),
             ],
           ),
-          boxShadow: [
-            BoxShadow(
-              color: glowColor.withValues(alpha: 0.5 * (isConnecting ? 1.0 : _pulseController.value)),
-              blurRadius: 50,
-              spreadRadius: 20,
-            ),
-            BoxShadow(
-              color: glowColor.withValues(alpha: 0.25),
-              blurRadius: 100,
-              spreadRadius: 40,
-            ),
-          ],
-        ),
-        child: Center(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 600),
-            transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: child),
-            child: Icon(
-              isOnline ? Icons.shield_rounded : Icons.power_settings_new_rounded,
-              key: ValueKey(isOnline),
-              color: Colors.white,
-              size: 36,
-            ),
-          ),
-        ),
-      ).animate(
-        effects: [
-          if (isConnecting)
-            ShakeEffect(duration: 500.ms, offset: const Offset(8, 0)),
-        ],
-      ),
     );
   }
 
@@ -484,9 +579,13 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   Widget _buildCoreParticle(int index, bool isOnline, NeosTheme neos) {
     final baseColor = isOnline ? neos.iceBlue : neos.electricPurple;
     final angle = (index / 12) * 2 * math.pi;
-    final radius = 58.0 + 18 * math.sin(_reactorController.value * 2 * math.pi + index * 0.5);
-    final dx = radius * math.cos(angle + _reactorController.value * 1.5 * math.pi);
-    final dy = radius * math.sin(angle + _reactorController.value * 1.5 * math.pi);
+    final radius =
+        58.0 +
+        18 * math.sin(_reactorController.value * 2 * math.pi + index * 0.5);
+    final dx =
+        radius * math.cos(angle + _reactorController.value * 1.5 * math.pi);
+    final dy =
+        radius * math.sin(angle + _reactorController.value * 1.5 * math.pi);
 
     return AnimatedBuilder(
       animation: _pulseController,
@@ -500,7 +599,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
             color: baseColor.withValues(alpha: 0.9 * _pulseController.value),
             boxShadow: [
               BoxShadow(
-                color: baseColor.withValues(alpha: 0.7 * _pulseController.value),
+                color: baseColor.withValues(
+                  alpha: 0.7 * _pulseController.value,
+                ),
                 blurRadius: 10,
                 spreadRadius: 3,
               ),
@@ -523,10 +624,20 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             // Статус защиты
-            _buildStatusIndicator(state, neos),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: _buildStatusIndicator(state, neos),
+              ),
+            ),
 
             // Текущий сервер
-            Flexible(child: _buildServerSelector(state, neos)),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: _buildServerSelector(state, neos),
+              ),
+            ),
           ],
         ),
       ),
@@ -543,16 +654,16 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
     if (isOnline) {
       statusColor = neos.iceBlue;
-      statusText = 'ЗАЩИЩЁНО';
-      statusSubtext = 'СЕКУРНЫЙ КАНАЛ АКТИВЕН';
+      statusText = tr('ЗАЩИЩЁНО', 'PROTECTED');
+      statusSubtext = tr('КАНАЛ АКТИВЕН', 'CHANNEL ACTIVE');
     } else if (isConnecting) {
       statusColor = neos.electricPurple;
-      statusText = 'ПОДКЛЮЧЕНИЕ...';
-      statusSubtext = 'УСТАНОВКА ЗАЩИЩЁННОГО ТУННЕЛЯ';
+      statusText = tr('ПОДКЛЮЧЕНИЕ...', 'CONNECTING…');
+      statusSubtext = tr('ЗАПУСК VPN', 'STARTING VPN');
     } else {
       statusColor = neos.signalRed;
-      statusText = 'НЕ ЗАЩИЩЁНО';
-      statusSubtext = 'IP АДРЕС ВИДЕН В СЕТИ';
+      statusText = tr('НЕ ЗАЩИЩЁНО', 'UNPROTECTED');
+      statusSubtext = tr('IP АДРЕС ВИДЕН В СЕТИ', 'IP ADDRESS VISIBLE');
     }
 
     return AnimatedContainer(
@@ -565,10 +676,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           width: 1.5,
         ),
         gradient: LinearGradient(
-          colors: [
-            statusColor.withValues(alpha: 0.1),
-            Colors.transparent,
-          ],
+          colors: [statusColor.withValues(alpha: 0.1), Colors.transparent],
         ),
         boxShadow: [
           if (isOnline)
@@ -594,7 +702,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                 color: statusColor,
                 boxShadow: [
                   BoxShadow(
-                    color: statusColor.withValues(alpha: 0.8 * _pulseController.value),
+                    color: statusColor.withValues(
+                      alpha: 0.8 * _pulseController.value,
+                    ),
                     blurRadius: 14,
                     spreadRadius: 5,
                   ),
@@ -678,7 +788,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
               Icon(Icons.location_on_outlined, color: neos.iceBlue, size: 18),
               const SizedBox(width: 8),
               Text(
-                'ПРОФИЛИ',
+                tr('ПРОФИЛИ', 'PROFILES'),
                 style: TextStyle(
                   color: neos.iceBlue,
                   fontSize: 13,
@@ -701,166 +811,231 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
   // MARK: - Bottom Panel
 
-  Widget _buildBottomPanel(NeosTheme neos) {
-    return Positioned(
-      bottom: MediaQuery.of(context).padding.bottom + 24,
-      left: 24,
-      right: 24,
-      child: BlocBuilder<VPNBloc, VPNState>(
-        builder: (context, state) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Главная кнопка подключения
-            _buildMainButton(state, neos),
-
-            const SizedBox(height: 24),
-
-            // Ошибка
-            if (state.hasError) _buildErrorBanner(state, neos),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMainButton(VPNState state, NeosTheme neos) {
-    final isOnline = state.isConnected;
-    final isConnecting = state.isConnecting;
-
-    Color buttonColor;
-    String mainText;
-    String subText;
-    List<BoxShadow> shadows;
-
-    if (isOnline) {
-      buttonColor = neos.iceBlue;
-      mainText = 'ОТКЛЮЧИТЬ';
-      subText = 'VPN ТУННЕЛЬ АКТИВЕН';
-      shadows = [
-        BoxShadow(
-          color: neos.iceBlue.withValues(alpha: 0.35),
-          blurRadius: 35,
-          spreadRadius: 3,
-        ),
-        BoxShadow(
-          color: neos.iceBlue.withValues(alpha: 0.18),
-          blurRadius: 70,
-          spreadRadius: 15,
-        ),
-      ];
-    } else if (isConnecting) {
-      buttonColor = neos.electricPurple;
-      mainText = 'ПОДКЛЮЧЕНИЕ...';
-      subText = 'ОЖИДАНИЕ HANDSHAKE...';
-      shadows = [
-        BoxShadow(
-          color: neos.electricPurple.withValues(alpha: 0.35),
-          blurRadius: 35,
-          spreadRadius: 3,
-        ),
-      ];
-    } else {
-      buttonColor = neos.electricPurple;
-      mainText = 'АКТИВИРОВАТЬ ЗАЩИТУ';
-      subText = state.selectedServer == null
-          ? 'ВЫБЕРИТЕ ПРОФИЛЬ ИЛИ QR-КОД'
-          : 'НАЖМИТЕ ДЛЯ ПОДКЛЮЧЕНИЯ';
-      shadows = [
-        BoxShadow(
-          color: neos.electricPurple.withValues(alpha: 0.3),
-          blurRadius: 30,
-          spreadRadius: 2,
-        ),
-      ];
-    }
-
-    return GestureDetector(
-      onTap: () => _onConnectPressed(context, state),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 400),
-        curve: Curves.easeOutCubic,
-        width: double.infinity,
-        height: 92,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              buttonColor.withValues(alpha: 0.15),
-              buttonColor.withValues(alpha: 0.08),
-            ],
-          ),
-          border: Border.all(
-            color: buttonColor.withValues(alpha: 0.6),
-            width: 2,
-          ),
-          boxShadow: shadows,
-        ),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            // Фоновый паттерн
-            CustomPaint(
-              painter: ButtonPatternPainter(
-                color: buttonColor,
-              ),
-              size: Size.infinite,
-            ),
-
-            // Текст кнопки
-            Column(
+  bool _resetting = false;
+  Future<void> _settings() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xff101119),
+      useSafeArea: true,
+      builder: (sheet) => ValueListenableBuilder<int>(
+        valueListenable: appearance,
+        builder: (_, rev, child) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  mainText,
-                  style: TextStyle(
-                    color: buttonColor,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 2.5,
-                    fontFamily: 'JetBrainsMono',
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        tr('Настройки', 'Settings'),
+                        style: const TextStyle(
+                          fontSize: 23,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(sheet),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 14),
+                Text(tr('Язык', 'Language')),
+                const SizedBox(height: 8),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Русский')),
+                    ButtonSegment(value: true, label: Text('English')),
+                  ],
+                  selected: {english},
+                  onSelectionChanged: (v) => changeAppearance(en: v.first),
+                ),
+                const SizedBox(height: 24),
                 Text(
-                  subText,
-                  style: TextStyle(
-                    color: neos.coldSilverMuted,
-                    fontSize: 9,
-                    letterSpacing: 1.8,
-                    fontFamily: 'JetBrainsMono',
+                  tr('Цвет портала и интерфейса', 'Portal and interface color'),
+                ),
+                for (final (i, c) in palettes.indexed)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(colors: [c.$3, c.$4]),
+                      ),
+                    ),
+                    title: Text(tr(c.$1, c.$2)),
+                    selected: palette == i,
+                    selectedColor: c.$4,
+                    trailing: palette == i
+                        ? Icon(Icons.check, color: c.$4)
+                        : null,
+                    onTap: () => changeAppearance(color: i),
+                  ),
+                const Divider(),
+                TextButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheet);
+                    _reset();
+                  },
+                  icon: const Icon(Icons.delete_outline),
+                  label: Text(tr('Полный сброс', 'Full reset')),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xffff7588),
                   ),
                 ),
               ],
             ),
-
-            // Сканирующая линия при подключении
-            if (isConnecting)
-              AnimatedBuilder(
-                animation: _pulseController,
-                builder: (_, __) => Positioned(
-                  top: 46 * _pulseController.value,
-                  child: Container(
-                    width: double.infinity,
-                    height: 2,
-                    color: neos.electricPurple.withValues(alpha: 0.8),
-                  ),
-                ),
-              ),
-          ],
+          ),
         ),
       ),
     );
   }
 
+  Future<void> _reset() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('Сбросить НЕОСЬ?', 'Reset НЕОСЬ?')),
+        content: Text(
+          tr(
+            'VPN отключится. На этом iPhone будут удалены настройки, ключи, привязка и все профили НЕОСЬ. Для восстановления нужен новый профиль. Записи на сервере останутся.',
+            'This disconnects VPN and erases local settings, keys, pairing and all НЕОСЬ profiles. You will need a new profile. Server records will remain.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(tr('Отмена', 'Cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              tr('Удалить всё', 'Erase all'),
+              style: const TextStyle(color: Colors.redAccent),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    final bloc = context.read<VPNBloc>();
+    if (_inbox.busy || bloc.state.isConnecting) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tr(
+              'Дождитесь завершения подключения и повторите',
+              'Wait for the connection to finish and retry',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _resetting = true);
+    try {
+      if (await const MethodChannel('neos/reset').invokeMethod<bool>('clear') !=
+          true) {
+        throw StateError('reset');
+      }
+      await VPNService.removeProfile();
+      await const FlutterSecureStorage().deleteAll();
+      if (!await (await SharedPreferences.getInstance()).clear()) {
+        throw StateError('preferences');
+      }
+      _inbox = PhoneProfiles();
+      bloc.add(VPNLocalReset());
+      english = false;
+      palette = 0;
+      appearance.value++;
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Настройки и профили НЕОСЬ удалены')),
+        );
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tr(
+                'Сброс не завершён. Отключите VPN и повторите.',
+                'Reset incomplete. Disconnect VPN and try again.',
+              ),
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _resetting = false);
+    }
+  }
+
+  Widget _buildBottomPanel(NeosTheme neos) => Positioned(
+    bottom: 0,
+    left: 16,
+    right: 16,
+    child: SafeArea(
+      top: false,
+      child: BlocBuilder<VPNBloc, VPNState>(
+        builder: (context, state) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (state.error != null) _buildErrorBanner(state, neos),
+            Row(
+              children: [
+                const SizedBox(width: 48),
+                Expanded(
+                  child: Text(
+                    state.isConnecting
+                        ? tr('Подключение…', 'Connecting…')
+                        : state.isConnected
+                        ? (_showConnectionConfirmed
+                              ? tr('Защита включена', 'Protection enabled')
+                              : tr(
+                                  'Нажмите на щит для отключения',
+                                  'Tap the shield to disconnect',
+                                ))
+                        : tr(
+                            'Нажмите на ядро для подключения',
+                            'Tap the core to connect',
+                          ),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: state.isConnected ? neos.iceBlue : neos.coldSilver,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  key: const Key('settings'),
+                  tooltip: tr('Настройки', 'Settings'),
+                  onPressed: _settings,
+                  icon: Icon(Icons.tune_rounded, color: neos.iceBlue),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   Widget _buildErrorBanner(VPNState state, NeosTheme neos) {
     return Container(
       margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: neos.signalRed.withValues(alpha: 0.3), width: 1),
+        border: Border.all(
+          color: neos.signalRed.withValues(alpha: 0.3),
+          width: 1,
+        ),
         gradient: LinearGradient(
           colors: [
             neos.signalRed.withValues(alpha: 0.1),
@@ -874,8 +1049,14 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              state.error ?? 'НЕИЗВЕСТНАЯ ОШИБКА',
-              style: TextStyle(color: neos.signalRed, fontSize: 13, fontFamily: 'SpaceGrotesk'),
+              english
+                  ? 'VPN connection failed. Check your profile.'
+                  : state.error ?? 'Ошибка VPN',
+              style: TextStyle(
+                color: neos.signalRed,
+                fontSize: 12,
+                fontFamily: 'SpaceGrotesk',
+              ),
             ),
           ),
           TextButton(
@@ -887,8 +1068,13 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
               }
             },
             child: Text(
-              'ПОВТОРИТЬ',
-              style: TextStyle(color: neos.signalRed, fontSize: 11, fontWeight: FontWeight.w600, fontFamily: 'SpaceGrotesk'),
+              tr('ПОВТОРИТЬ', 'RETRY'),
+              style: TextStyle(
+                color: neos.signalRed,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                fontFamily: 'SpaceGrotesk',
+              ),
             ),
           ),
         ],
@@ -902,7 +1088,8 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     return AnimatedBuilder(
       animation: _connectionWaveController,
       builder: (_, __) {
-        if (_connectionWaveController.value == 0) return const SizedBox.shrink();
+        if (_connectionWaveController.value == 0)
+          return const SizedBox.shrink();
 
         return Center(
           child: Opacity(
@@ -915,7 +1102,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: neos.iceBlue.withValues(alpha: 0.8 * (1.0 - _connectionWaveController.value)),
+                    color: neos.iceBlue.withValues(
+                      alpha: 0.8 * (1.0 - _connectionWaveController.value),
+                    ),
                     width: 3,
                   ),
                 ),
@@ -928,55 +1117,6 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   }
 
   // MARK: - Connection Confirmed Overlay
-
-  Widget _buildConnectionConfirmedOverlay(NeosTheme neos) {
-    return Positioned.fill(
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 500),
-        opacity: 1.0,
-        child: Container(
-          color: neos.voidBlack.withValues(alpha: 0.75),
-          child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.shield_rounded,
-                  color: neos.iceBlue,
-                  size: 88,
-                ).animate()
-                  .scale(duration: 400.ms, curve: Curves.elasticOut)
-                  .shake(),
-                const SizedBox(height: 24),
-                Text(
-                  'ЗАЩИЩЁННОЕ СОЕДИНЕНИЕ\nУСТАНОВЛЕНО',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: neos.iceBlue,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1.5,
-                    height: 1.3,
-                    fontFamily: 'JetBrainsMono',
-                  ),
-                ).animate().fadeIn(duration: 400.ms).slideY(begin: 0.3),
-                const SizedBox(height: 12),
-                Text(
-                  'IP: ${_currentServer?.endpoint.split(':').first ?? "СКРЫТ"}',
-                  style: TextStyle(
-                    color: neos.coldSilverMuted,
-                    fontSize: 12,
-                    letterSpacing: 1.2,
-                    fontFamily: 'JetBrainsMono',
-                  ),
-                ).animate().fadeIn(duration: 400.ms, delay: 200.ms),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   // MARK: - Helpers
 

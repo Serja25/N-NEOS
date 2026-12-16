@@ -1,3 +1,5 @@
+import 'package:neos/core/appearance.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -116,11 +118,7 @@ class _ServerMapScreenState extends State<ServerMapScreen>
     return Stack(
       children: [
         // Градиентный фон
-        Container(
-          decoration: BoxDecoration(
-            gradient: neos.gradientCore,
-          ),
-        ),
+        Container(decoration: BoxDecoration(gradient: neos.gradientCore)),
 
         // Сканлайны
         AnimatedBuilder(
@@ -132,10 +130,7 @@ class _ServerMapScreenState extends State<ServerMapScreen>
         ),
 
         // Угловые HUD скобки
-        CustomPaint(
-          painter: _HUDBracketsPainter(neos),
-          size: Size.infinite,
-        ),
+        CustomPaint(painter: _HUDBracketsPainter(neos), size: Size.infinite),
       ],
     );
   }
@@ -222,7 +217,7 @@ class _ServerMapScreenState extends State<ServerMapScreen>
           Column(
             children: [
               Text(
-                'КАРТА СЕРВЕРОВ',
+                tr('КАРТА СЕРВЕРОВ', 'SERVER MAP'),
                 style: TextStyle(
                   fontFamily: 'JetBrainsMono',
                   color: neos.iceBlue,
@@ -232,7 +227,10 @@ class _ServerMapScreenState extends State<ServerMapScreen>
                 ),
               ),
               Text(
-                '${state.servers.length} серверов • ${state.servers.where((s) => s.loadPercent < 50).length} доступно',
+                tr(
+                  '${state.servers.length} серверов • ${state.servers.where((s) => s.loadPercent < 50).length} доступно',
+                  '${state.servers.length} servers • ${state.servers.where((s) => s.loadPercent < 50).length} available',
+                ),
                 style: TextStyle(
                   fontFamily: 'SpaceGrotesk',
                   color: neos.coldSilverMuted,
@@ -259,7 +257,11 @@ class _ServerMapScreenState extends State<ServerMapScreen>
 
   // MARK: - Server Detail Panel
 
-  Widget _buildServerDetailPanel(VPNServer server, VPNState state, NeosTheme neos) {
+  Widget _buildServerDetailPanel(
+    VPNServer server,
+    VPNState state,
+    NeosTheme neos,
+  ) {
     final isCurrent = state.currentServer?.id == server.id;
     final isConnecting = state.isConnecting && isCurrent;
     final loadPercent = server.loadPercent;
@@ -348,11 +350,16 @@ class _ServerMapScreenState extends State<ServerMapScreen>
                       ),
                       // Статус загрузки
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(neos.radiusMd),
                           color: loadColor.withValues(alpha: 0.15),
-                          border: Border.all(color: loadColor.withValues(alpha: 0.4)),
+                          border: Border.all(
+                            color: loadColor.withValues(alpha: 0.4),
+                          ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -367,7 +374,10 @@ class _ServerMapScreenState extends State<ServerMapScreen>
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              '${loadPercent.toInt()}% загрузки',
+                              tr(
+                                '${loadPercent.toInt()}% загрузки',
+                                '${loadPercent.toInt()}% load',
+                              ),
                               style: TextStyle(
                                 fontFamily: 'JetBrainsMono',
                                 color: loadColor,
@@ -386,9 +396,30 @@ class _ServerMapScreenState extends State<ServerMapScreen>
                   // Статистика
                   Row(
                     children: [
-                      _expandableStat('ПИНГ', '${30 + (loadPercent * 0.5).toInt()} мс', Icons.speed_rounded, neos),
-                      _expandableStat('СКОРОСТЬ', '${100 - (loadPercent * 0.8).toInt()} Мбит/с', Icons.download_rounded, neos),
-                      _expandableStat('ПРОТОКОЛ', 'WireGuard', Icons.security_rounded, neos),
+                      _expandableStat(
+                        tr('ПИНГ', 'PING'),
+                        tr(
+                          '${30 + (loadPercent * 0.5).toInt()} мс',
+                          '${30 + (loadPercent * 0.5).toInt()} ms',
+                        ),
+                        Icons.speed_rounded,
+                        neos,
+                      ),
+                      _expandableStat(
+                        tr('СКОРОСТЬ', 'SPEED'),
+                        tr(
+                          '${100 - (loadPercent * 0.8).toInt()} Мбит/с',
+                          '${100 - (loadPercent * 0.8).toInt()} Mbps',
+                        ),
+                        Icons.download_rounded,
+                        neos,
+                      ),
+                      _expandableStat(
+                        tr('ПРОТОКОЛ', 'PROTOCOL'),
+                        'WireGuard',
+                        Icons.security_rounded,
+                        neos,
+                      ),
                     ],
                   ),
 
@@ -399,12 +430,14 @@ class _ServerMapScreenState extends State<ServerMapScreen>
                     width: double.infinity,
                     child: NeosPrimaryButton(
                       text: isCurrent
-                          ? 'ОТКЛЮЧИТЬ'
+                          ? tr('ОТКЛЮЧИТЬ', 'DISCONNECT')
                           : isConnecting
-                              ? 'ПОДКЛЮЧЕНИЕ...'
-                              : 'ПОДКЛЮЧИТЬСЯ',
+                          ? tr('ПОДКЛЮЧЕНИЕ...', 'CONNECTING…')
+                          : tr('ПОДКЛЮЧИТЬСЯ', 'CONNECT'),
                       isLoading: isConnecting,
-                      onPressed: isConnecting ? null : () => _onConnectToServer(server),
+                      onPressed: isConnecting
+                          ? null
+                          : () => _onConnectToServer(server),
                       height: 52,
                       borderRadius: 14,
                     ),
@@ -418,7 +451,12 @@ class _ServerMapScreenState extends State<ServerMapScreen>
     );
   }
 
-  Widget _expandableStat(String label, String value, IconData icon, NeosTheme neos) {
+  Widget _expandableStat(
+    String label,
+    String value,
+    IconData icon,
+    NeosTheme neos,
+  ) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 10),
@@ -484,7 +522,7 @@ class _ServerMapScreenState extends State<ServerMapScreen>
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'ВСЕ СЕРВЕРА',
+                    tr('ВСЕ СЕРВЕРА', 'ALL SERVERS'),
                     style: TextStyle(
                       fontFamily: 'JetBrainsMono',
                       color: neos.iceBlue,
@@ -494,7 +532,10 @@ class _ServerMapScreenState extends State<ServerMapScreen>
                     ),
                   ),
                   Text(
-                    '${state.servers.length} локаций',
+                    tr(
+                      '${state.servers.length} локаций',
+                      '${state.servers.length} locations',
+                    ),
                     style: TextStyle(
                       fontFamily: 'SpaceGrotesk',
                       color: neos.coldSilverMuted,
@@ -542,7 +583,9 @@ class _ServerMapScreenState extends State<ServerMapScreen>
       context: context,
       backgroundColor: neos.graphite900,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(neos.radius2Xl)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(neos.radius2Xl),
+        ),
       ),
       builder: (_) => _NeosFilterSheet(neos: neos),
     );
@@ -603,7 +646,13 @@ class _NeosServerListCard extends StatelessWidget {
             ],
           ),
           boxShadow: isSelected || isCurrent
-              ? [BoxShadow(color: loadColor.withValues(alpha: 0.2), blurRadius: 20, spreadRadius: 2)]
+              ? [
+                  BoxShadow(
+                    color: loadColor.withValues(alpha: 0.2),
+                    blurRadius: 20,
+                    spreadRadius: 2,
+                  ),
+                ]
               : null,
         ),
         child: Column(
@@ -660,7 +709,10 @@ class _NeosServerListCard extends StatelessWidget {
             const SizedBox(height: 6),
 
             Text(
-              '${loadPercent.toInt()}% загрузки',
+              tr(
+                '${loadPercent.toInt()}% загрузки',
+                '${loadPercent.toInt()}% load',
+              ),
               style: TextStyle(
                 fontFamily: 'JetBrainsMono',
                 color: loadColor,
@@ -676,10 +728,12 @@ class _NeosServerListCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(neos.radiusSm),
                   color: neos.iceBlue.withValues(alpha: 0.15),
-                  border: Border.all(color: neos.iceBlue.withValues(alpha: 0.4)),
+                  border: Border.all(
+                    color: neos.iceBlue.withValues(alpha: 0.4),
+                  ),
                 ),
                 child: Text(
-                  'АКТИВЕН',
+                  tr('АКТИВЕН', 'ACTIVE'),
                   style: TextStyle(
                     fontFamily: 'JetBrainsMono',
                     color: neos.iceBlue,
@@ -714,7 +768,7 @@ class _NeosFilterSheet extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'ФИЛЬТРЫ',
+                tr('ФИЛЬТРЫ', 'FILTERS'),
                 style: TextStyle(
                   fontFamily: 'JetBrainsMono',
                   color: neos.iceBlue,
@@ -734,10 +788,29 @@ class _NeosFilterSheet extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          _NeosFilterOption(icon: Icons.speed_rounded, label: 'Только быстрые (< 50% загрузки)', neos: neos),
-          _NeosFilterOption(icon: Icons.public_rounded, label: 'По регионам', neos: neos),
-          _NeosFilterOption(icon: Icons.favorite_rounded, label: 'Избранные', neos: neos),
-          _NeosFilterOption(icon: Icons.settings_ethernet_rounded, label: 'Только WireGuard', neos: neos),
+          _NeosFilterOption(
+            icon: Icons.speed_rounded,
+            label: tr(
+              'Только быстрые (< 50% загрузки)',
+              'Fast only (< 50% load)',
+            ),
+            neos: neos,
+          ),
+          _NeosFilterOption(
+            icon: Icons.public_rounded,
+            label: tr('По регионам', 'Region'),
+            neos: neos,
+          ),
+          _NeosFilterOption(
+            icon: Icons.favorite_rounded,
+            label: tr('Избранные', 'Favorites'),
+            neos: neos,
+          ),
+          _NeosFilterOption(
+            icon: Icons.settings_ethernet_rounded,
+            label: tr('Только WireGuard', 'WireGuard only'),
+            neos: neos,
+          ),
         ],
       ),
     );
@@ -749,13 +822,20 @@ class _NeosFilterOption extends StatelessWidget {
   final String label;
   final NeosTheme neos;
 
-  const _NeosFilterOption({required this.icon, required this.label, required this.neos});
+  const _NeosFilterOption({
+    required this.icon,
+    required this.label,
+    required this.neos,
+  });
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
       leading: Icon(icon, color: neos.iceBlue),
-      title: Text(label, style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.coldSilver)),
+      title: Text(
+        label,
+        style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.coldSilver),
+      ),
       trailing: NeosIconButton(
         icon: Icons.chevron_right_rounded,
         onPressed: () {},
@@ -811,7 +891,10 @@ class _GlobePainter extends CustomPainter {
   void _drawAtmosphere(Canvas canvas, Offset center, double radius) {
     for (int i = 0; i < 5; i++) {
       final r = radius + 10 + i * 8;
-      final opacity = 0.03 * (1 - i / 5) * (0.5 + 0.5 * math.sin(pulseAnimation.value * 2 * math.pi));
+      final opacity =
+          0.03 *
+          (1 - i / 5) *
+          (0.5 + 0.5 * math.sin(pulseAnimation.value * 2 * math.pi));
       final paint = Paint()
         ..color = theme.iceBlue.withValues(alpha: opacity)
         ..style = PaintingStyle.fill;
@@ -847,15 +930,35 @@ class _GlobePainter extends CustomPainter {
     // Упрощённые контуры
     final continents = [
       // Северная Америка
-      Rect.fromCenter(center: Offset(center.dx - radius * 0.6, center.dy - radius * 0.3), width: radius * 0.55, height: radius * 0.45),
+      Rect.fromCenter(
+        center: Offset(center.dx - radius * 0.6, center.dy - radius * 0.3),
+        width: radius * 0.55,
+        height: radius * 0.45,
+      ),
       // Южная Америка
-      Rect.fromCenter(center: Offset(center.dx - radius * 0.45, center.dy + radius * 0.25), width: radius * 0.3, height: radius * 0.55),
+      Rect.fromCenter(
+        center: Offset(center.dx - radius * 0.45, center.dy + radius * 0.25),
+        width: radius * 0.3,
+        height: radius * 0.55,
+      ),
       // Европа/Африка
-      Rect.fromCenter(center: Offset(center.dx + radius * 0.15, center.dy - radius * 0.1), width: radius * 0.5, height: radius * 0.6),
+      Rect.fromCenter(
+        center: Offset(center.dx + radius * 0.15, center.dy - radius * 0.1),
+        width: radius * 0.5,
+        height: radius * 0.6,
+      ),
       // Азия
-      Rect.fromCenter(center: Offset(center.dx + radius * 0.65, center.dy - radius * 0.2), width: radius * 0.75, height: radius * 0.55),
+      Rect.fromCenter(
+        center: Offset(center.dx + radius * 0.65, center.dy - radius * 0.2),
+        width: radius * 0.75,
+        height: radius * 0.55,
+      ),
       // Австралия
-      Rect.fromCenter(center: Offset(center.dx + radius * 0.6, center.dy + radius * 0.45), width: radius * 0.3, height: radius * 0.25),
+      Rect.fromCenter(
+        center: Offset(center.dx + radius * 0.6, center.dy + radius * 0.45),
+        width: radius * 0.3,
+        height: radius * 0.25,
+      ),
     ];
 
     for (final rect in continents) {
@@ -904,7 +1007,8 @@ class _GlobePainter extends CustomPainter {
     for (final server in servers) {
       // 3D проекция на сферу
       final latRad = server.latitude * math.pi / 180;
-      final lonRad = (server.longitude + globeRotation.value * 360) * math.pi / 180;
+      final lonRad =
+          (server.longitude + globeRotation.value * 360) * math.pi / 180;
 
       final x = center.dx + radius * math.cos(latRad) * math.sin(lonRad);
       final y = center.dy - radius * math.sin(latRad) * 0.9;
@@ -941,7 +1045,9 @@ class _GlobePainter extends CustomPainter {
 
       // Внешнее кольцо
       final ringPaint = Paint()
-        ..color = serverColor.withValues(alpha: isCurrent || isSelected ? 0.6 : 0.3)
+        ..color = serverColor.withValues(
+          alpha: isCurrent || isSelected ? 0.6 : 0.3,
+        )
         ..strokeWidth = isCurrent ? 2.5 : 1.5
         ..style = PaintingStyle.stroke;
       canvas.drawCircle(Offset(x, y), baseSize * pulseScale, ringPaint);
@@ -955,11 +1061,17 @@ class _GlobePainter extends CustomPainter {
       // Флаг для текущего
       if (isCurrent) {
         final textPainter = TextPainter(
-          text: TextSpan(text: server.flagEmoji, style: const TextStyle(fontSize: 10)),
+          text: TextSpan(
+            text: server.flagEmoji,
+            style: const TextStyle(fontSize: 10),
+          ),
           textDirection: TextDirection.ltr,
         );
         textPainter.layout();
-        textPainter.paint(canvas, Offset(x - textPainter.width / 2, y - baseSize * 2.5));
+        textPainter.paint(
+          canvas,
+          Offset(x - textPainter.width / 2, y - baseSize * 2.5),
+        );
       }
     }
   }
@@ -1012,7 +1124,11 @@ class _HUDBracketsPainter extends CustomPainter {
     for (int i = 0; i < 10; i++) {
       final y = 60 + i * (size.height - 120) / 9;
       canvas.drawLine(Offset(20, y), Offset(28, y), sidePaint);
-      canvas.drawLine(Offset(size.width - 20, y), Offset(size.width - 28, y), sidePaint);
+      canvas.drawLine(
+        Offset(size.width - 20, y),
+        Offset(size.width - 28, y),
+        sidePaint,
+      );
     }
   }
 

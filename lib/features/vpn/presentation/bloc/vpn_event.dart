@@ -62,3 +62,5 @@ class VPNOnDemandChanged extends VPNEvent {
   @override
   List<Object?> get props => [enabled];
 }
+
+class VPNLocalReset extends VPNEvent {}

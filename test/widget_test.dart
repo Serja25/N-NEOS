@@ -9,9 +9,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:neos/app.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:neos/core/appearance.dart';
 
 void main() {
   testWidgets('App loads smoke test', (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
     // Build our app and trigger a frame.
     await tester.pumpWidget(const App());
     await tester.runAsync(() => GoogleFonts.pendingFonts());
@@ -21,7 +24,28 @@ void main() {
     expect(find.byType(MaterialApp), findsOneWidget);
     // Let the start animations run without waiting for the looping portal.
     await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.text('ПРОФИЛИ'));
+    expect(find.text('АКТИВИРОВАТЬ ЗАЩИТУ'), findsNothing);
+    expect(find.text('ПРОФИЛИ'), findsOneWidget);
+    Future<void> tap(Finder item) async {
+      await tester.ensureVisible(item);
+      await tester.tap(item);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await tap(find.byKey(const Key('settings')));
+    await tap(find.text('English'));
+    expect(find.text('Settings'), findsOneWidget);
+    await tap(find.text('Amber'));
+    expect(palette, 3);
+    await tap(find.text('Full reset'));
+    await tap(find.text('Cancel'));
+    expect(palette, 3);
+    expect(find.text('PROFILES'), findsOneWidget);
+    await tap(find.byKey(const Key('settings')));
+    await tap(find.text('Русский'));
+    await tap(find.byIcon(Icons.close).last);
+    await tester.tap(find.byKey(const Key('portal')));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Привязка по почте'), findsOneWidget);

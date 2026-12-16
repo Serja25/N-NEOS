@@ -1,3 +1,5 @@
+import 'package:neos/core/appearance.dart';
+
 import 'dart:io';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -17,17 +19,29 @@ Future<void> main() async {
   try {
     _log('=== START ===');
 
-    try { await Firebase.initializeApp(); _log('Firebase OK'); }
-    catch (e, s) { _log('Firebase ERR: $e\n$s'); }
+    try {
+      await Firebase.initializeApp();
+      _log('Firebase OK');
+    } catch (e, s) {
+      _log('Firebase ERR: $e\n$s');
+    }
 
-    try { await di.initDependencies(); _log('DI OK'); }
-    catch (e, s) { _log('DI ERR: $e\n$s'); }
+    try {
+      await di.initDependencies();
+      _log('DI OK');
+    } catch (e, s) {
+      _log('DI ERR: $e\n$s');
+    }
 
     _log('runApp...');
+    try {
+      await loadAppearance();
+    } catch (_) {}
     runApp(const App());
     _log('runApp OK');
   } catch (e, s) {
-    _log('FATAL: $e\n$s'); rethrow;
+    _log('FATAL: $e\n$s');
+    rethrow;
   }
 }
 
@@ -37,6 +51,7 @@ void _log(String msg) {
   try {
     final dir = Directory('/data/user/0/com.novavpn.app/cache');
     if (!dir.existsSync()) dir.createSync(recursive: true);
-    File('${dir.path}/startup.log').writeAsStringSync('$line\n', mode: FileMode.append);
+    File('${dir.path}/startup.log')
+        .writeAsStringSync('$line\n', mode: FileMode.append);
   } catch (_) {}
 }

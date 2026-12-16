@@ -1,3 +1,5 @@
+import 'package:neos/core/appearance.dart';
+
 import 'dart:async';
 
 import 'package:flutter_animate/flutter_animate.dart';
@@ -49,8 +51,13 @@ class _WireGuardQrScannerScreenState extends State<WireGuardQrScannerScreen> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('Это не QR-код конфигурации WireGuard.'),
+          SnackBar(
+            content: Text(
+              tr(
+                'Это не QR-код конфигурации WireGuard.',
+                'Invalid WireGuard QR code.',
+              ),
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -84,7 +91,7 @@ class _WireGuardQrScannerScreenState extends State<WireGuardQrScannerScreen> {
                       ),
                       const Spacer(),
                       Text(
-                        'НЕОСЬ  /  ВХОДНОЙ КАНАЛ',
+                        tr('НЕОСЬ  /  ВХОДНОЙ КАНАЛ', 'НЕОСЬ  /  INPUT'),
                         style: TextStyle(
                           color: neos.coldSilver,
                           fontFamily: 'JetBrainsMono',
@@ -98,7 +105,7 @@ class _WireGuardQrScannerScreenState extends State<WireGuardQrScannerScreen> {
                   const _ScanFrame(),
                   const SizedBox(height: 32),
                   Text(
-                    'СЧИТЫВАНИЕ ПРОФИЛЯ',
+                    tr('СЧИТЫВАНИЕ ПРОФИЛЯ', 'SCAN PROFILE'),
                     style: TextStyle(
                       color: neos.coldSilver,
                       fontSize: 16,
@@ -109,7 +116,10 @@ class _WireGuardQrScannerScreenState extends State<WireGuardQrScannerScreen> {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    'Наведите камеру на WireGuard QR-код,\nсозданный в панели администратора.',
+                    tr(
+                      'Наведите камеру на WireGuard QR-код,\nсозданный в панели администратора.',
+                      'Point the camera at the WireGuard QR code from your administrator.',
+                    ),
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: neos.coldSilverMuted,
@@ -132,22 +142,22 @@ class _ScannerShade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.black.withValues(alpha: 0.72),
-                Colors.transparent,
-                Colors.transparent,
-                Colors.black.withValues(alpha: 0.82),
-              ],
-              stops: const [0, 0.28, 0.62, 1],
-            ),
-          ),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.black.withValues(alpha: 0.72),
+            Colors.transparent,
+            Colors.transparent,
+            Colors.black.withValues(alpha: 0.82),
+          ],
+          stops: const [0, 0.28, 0.62, 1],
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class _ScanFrame extends StatelessWidget {
@@ -155,59 +165,63 @@ class _ScanFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: 272,
-        height: 272,
-        child: Stack(
-          children: [
-            for (final alignment in const [
-              Alignment.topLeft,
-              Alignment.topRight,
-              Alignment.bottomLeft,
-              Alignment.bottomRight,
-            ])
-              Align(
-                alignment: alignment,
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    border: Border(
-                      top: alignment.y < 0
-                          ? BorderSide(color: const Color(0xFFB36CFF), width: 2.5)
-                          : BorderSide.none,
-                      bottom: alignment.y > 0
-                          ? BorderSide(color: const Color(0xFFB36CFF), width: 2.5)
-                          : BorderSide.none,
-                      left: alignment.x < 0
-                          ? BorderSide(color: const Color(0xFFB36CFF), width: 2.5)
-                          : BorderSide.none,
-                      right: alignment.x > 0
-                          ? BorderSide(color: const Color(0xFFB36CFF), width: 2.5)
-                          : BorderSide.none,
-                    ),
-                  ),
+    width: 272,
+    height: 272,
+    child: Stack(
+      children: [
+        for (final alignment in const [
+          Alignment.topLeft,
+          Alignment.topRight,
+          Alignment.bottomLeft,
+          Alignment.bottomRight,
+        ])
+          Align(
+            alignment: alignment,
+            child: Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                border: Border(
+                  top: alignment.y < 0
+                      ? BorderSide(color: const Color(0xFFB36CFF), width: 2.5)
+                      : BorderSide.none,
+                  bottom: alignment.y > 0
+                      ? BorderSide(color: const Color(0xFFB36CFF), width: 2.5)
+                      : BorderSide.none,
+                  left: alignment.x < 0
+                      ? BorderSide(color: const Color(0xFFB36CFF), width: 2.5)
+                      : BorderSide.none,
+                  right: alignment.x > 0
+                      ? BorderSide(color: const Color(0xFFB36CFF), width: 2.5)
+                      : BorderSide.none,
                 ),
               ),
-            Center(
-              child: Container(
-                height: 1,
-                margin: const EdgeInsets.symmetric(horizontal: 18),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF63DFFF).withValues(alpha: 0.72),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF63DFFF).withValues(alpha: 0.65),
-                      blurRadius: 12,
-                    ),
-                  ],
-                ),
-              )
-                  .animate(onPlay: (controller) => controller.repeat(reverse: true))
-                  .moveY(begin: -100, end: 100, duration: 1800.ms),
             ),
-          ],
+          ),
+        Center(
+          child:
+              Container(
+                    height: 1,
+                    margin: const EdgeInsets.symmetric(horizontal: 18),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF63DFFF).withValues(alpha: 0.72),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF63DFFF)
+                              .withValues(alpha: 0.65),
+                          blurRadius: 12,
+                        ),
+                      ],
+                    ),
+                  )
+                  .animate(
+                    onPlay: (controller) => controller.repeat(reverse: true),
+                  )
+                  .moveY(begin: -100, end: 100, duration: 1800.ms),
         ),
-      );
+      ],
+    ),
+  );
 }
 
 class _FrameButton extends StatelessWidget {
@@ -218,11 +232,11 @@ class _FrameButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IconButton(
-        onPressed: onPressed,
-        icon: Icon(icon, color: const Color(0xFFE7E8F0)),
-        style: IconButton.styleFrom(
-          backgroundColor: Colors.black.withValues(alpha: 0.35),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
-        ),
-      );
+    onPressed: onPressed,
+    icon: Icon(icon, color: const Color(0xFFE7E8F0)),
+    style: IconButton.styleFrom(
+      backgroundColor: Colors.black.withValues(alpha: 0.35),
+      side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+    ),
+  );
 }

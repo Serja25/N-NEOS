@@ -1,3 +1,4 @@
+import 'package:neos/core/appearance.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -60,11 +61,12 @@ class NeosTheme {
   Color get graphite500 => _graphite500;
   Color get graphite400 => _graphite400;
 
-  Color get electricPurple => _electricPurple;
+  Color get electricPurple =>
+      palette == 0 ? _electricPurple : palettes[palette].$3;
   Color get electricPurpleDim => _electricPurpleDim;
   Color get electricPurpleGlow => _electricPurpleGlow;
 
-  Color get iceBlue => _iceBlue;
+  Color get iceBlue => palette == 0 ? _iceBlue : palettes[palette].$4;
   Color get iceBlueDim => _iceBlueDim;
   Color get iceBlueGlow => _iceBlueGlow;
 
@@ -91,10 +93,11 @@ class NeosTheme {
   static Color get sGraphite600 => _graphite600;
   static Color get sGraphite500 => _graphite500;
   static Color get sGraphite400 => _graphite400;
-  static Color get sElectricPurple => _electricPurple;
+  static Color get sElectricPurple =>
+      palette == 0 ? _electricPurple : palettes[palette].$3;
   static Color get sElectricPurpleDim => _electricPurpleDim;
   static Color get sElectricPurpleGlow => _electricPurpleGlow;
-  static Color get sIceBlue => _iceBlue;
+  static Color get sIceBlue => palette == 0 ? _iceBlue : palettes[palette].$4;
   static Color get sIceBlueDim => _iceBlueDim;
   static Color get sIceBlueGlow => _iceBlueGlow;
   static Color get sColdSilver => _coldSilver;
@@ -295,7 +298,11 @@ class NeosTheme {
   // TYPOGRAPHY
   // ═══════════════════════════════════════════════════════
 
-  static TextTheme _buildTextTheme(Color textPrimary, Color textSecondary, Color textMuted) {
+  static TextTheme _buildTextTheme(
+    Color textPrimary,
+    Color textSecondary,
+    Color textMuted,
+  ) {
     return GoogleFonts.spaceGroteskTextTheme().copyWith(
       displayLarge: GoogleFonts.orbitron(
         fontSize: 57,
@@ -480,31 +487,32 @@ class NeosTheme {
       ),
 
       elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: _electricPurple,
-          foregroundColor: textOnAccent,
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(_radiusLg),
-          ),
-          textStyle: const TextStyle(
-            fontFamily: 'SpaceGrotesk',
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.02,
-          ),
-        ).copyWith(
-          overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
-            if (states.contains(WidgetState.pressed)) {
-              return _whitePure.withValues(alpha: 0.1);
-            }
-            if (states.contains(WidgetState.hovered)) {
-              return _whitePure.withValues(alpha: 0.05);
-            }
-            return null;
-          }),
-        ),
+        style:
+            ElevatedButton.styleFrom(
+              backgroundColor: _electricPurple,
+              foregroundColor: textOnAccent,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(_radiusLg),
+              ),
+              textStyle: const TextStyle(
+                fontFamily: 'SpaceGrotesk',
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.02,
+              ),
+            ).copyWith(
+              overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+                if (states.contains(WidgetState.pressed)) {
+                  return _whitePure.withValues(alpha: 0.1);
+                }
+                if (states.contains(WidgetState.hovered)) {
+                  return _whitePure.withValues(alpha: 0.05);
+                }
+                return null;
+              }),
+            ),
       ),
 
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -539,7 +547,10 @@ class NeosTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: _graphite800,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 16,
+        ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(_radiusLg),
           borderSide: const BorderSide(color: Color(0x1AFFFFFF)),
@@ -568,15 +579,15 @@ class NeosTheme {
         hintStyle: TextStyle(color: textMuted, fontFamily: 'SpaceGrotesk'),
         prefixIconColor: textMuted,
         suffixIconColor: textMuted,
-        floatingLabelStyle: TextStyle(color: _electricPurple, fontFamily: 'SpaceGrotesk'),
+        floatingLabelStyle: TextStyle(
+          color: _electricPurple,
+          fontFamily: 'SpaceGrotesk',
+        ),
       ),
 
       textTheme: _buildTextTheme(textPrimary, textSecondary, textMuted),
 
-      iconTheme: const IconThemeData(
-        color: _coldSilverDim,
-        size: 24,
-      ),
+      iconTheme: const IconThemeData(color: _coldSilverDim, size: 24),
 
       dividerTheme: DividerThemeData(
         color: Colors.white.withValues(alpha: 0.05),
@@ -590,8 +601,16 @@ class NeosTheme {
         unselectedItemColor: _coldSilverMuted,
         type: BottomNavigationBarType.fixed,
         elevation: 8,
-        selectedLabelStyle: TextStyle(fontFamily: 'SpaceGrotesk', fontWeight: FontWeight.w600, fontSize: 11),
-        unselectedLabelStyle: TextStyle(fontFamily: 'SpaceGrotesk', fontWeight: FontWeight.w400, fontSize: 11),
+        selectedLabelStyle: TextStyle(
+          fontFamily: 'SpaceGrotesk',
+          fontWeight: FontWeight.w600,
+          fontSize: 11,
+        ),
+        unselectedLabelStyle: TextStyle(
+          fontFamily: 'SpaceGrotesk',
+          fontWeight: FontWeight.w400,
+          fontSize: 11,
+        ),
       ),
 
       navigationBarTheme: NavigationBarThemeData(
@@ -655,8 +674,16 @@ class NeosTheme {
         unselectedLabelColor: _coldSilverMuted,
         indicatorColor: _electricPurple,
         indicatorSize: TabBarIndicatorSize.label,
-        labelStyle: const TextStyle(fontFamily: 'SpaceGrotesk', fontWeight: FontWeight.w600, fontSize: 13),
-        unselectedLabelStyle: const TextStyle(fontFamily: 'SpaceGrotesk', fontWeight: FontWeight.w400, fontSize: 13),
+        labelStyle: const TextStyle(
+          fontFamily: 'SpaceGrotesk',
+          fontWeight: FontWeight.w600,
+          fontSize: 13,
+        ),
+        unselectedLabelStyle: const TextStyle(
+          fontFamily: 'SpaceGrotesk',
+          fontWeight: FontWeight.w400,
+          fontSize: 13,
+        ),
         dividerColor: Colors.transparent,
       ),
 
@@ -666,17 +693,27 @@ class NeosTheme {
           borderRadius: BorderRadius.circular(_radiusMd),
           border: Border.all(color: Color(0x1AFFFFFF)),
         ),
-        textStyle: TextStyle(color: _coldSilver, fontFamily: 'SpaceGrotesk', fontSize: 12),
+        textStyle: TextStyle(
+          color: _coldSilver,
+          fontFamily: 'SpaceGrotesk',
+          fontSize: 12,
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         preferBelow: false,
       ),
 
       snackBarTheme: SnackBarThemeData(
         backgroundColor: _graphite900,
-        contentTextStyle: TextStyle(color: _coldSilver, fontFamily: 'SpaceGrotesk', fontSize: 14),
+        contentTextStyle: TextStyle(
+          color: _coldSilver,
+          fontFamily: 'SpaceGrotesk',
+          fontSize: 14,
+        ),
         actionTextColor: _iceBlue,
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(_radiusLg)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(_radiusLg),
+        ),
         elevation: 8,
       ),
 
@@ -692,7 +729,8 @@ class NeosTheme {
           return _coldSilverMuted;
         }),
         trackColor: WidgetStateProperty.resolveWith<Color?>((states) {
-          if (states.contains(WidgetState.selected)) return _electricPurple.withValues(alpha: 0.3);
+          if (states.contains(WidgetState.selected))
+            return _electricPurple.withValues(alpha: 0.3);
           return _graphite600;
         }),
         trackOutlineColor: WidgetStateProperty.resolveWith<Color?>((states) {
@@ -708,7 +746,9 @@ class NeosTheme {
         }),
         checkColor: WidgetStateProperty.all(_whitePure),
         side: const BorderSide(color: Color(0x1AFFFFFF), width: 1.5),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(_radiusSm)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(_radiusSm),
+        ),
       ),
 
       radioTheme: RadioThemeData(
@@ -724,7 +764,10 @@ class NeosTheme {
         thumbColor: _electricPurple,
         overlayColor: _electricPurple.withValues(alpha: 0.1),
         valueIndicatorColor: _electricPurple,
-        valueIndicatorTextStyle: GoogleFonts.jetBrainsMono(color: _whitePure, fontSize: 12),
+        valueIndicatorTextStyle: GoogleFonts.jetBrainsMono(
+          color: _whitePure,
+          fontSize: 12,
+        ),
         activeTickMarkColor: _electricPurple,
         inactiveTickMarkColor: _coldSilverMuted,
         trackHeight: 4,
