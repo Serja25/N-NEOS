@@ -955,12 +955,13 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       english = false;
       palette = 0;
       appearance.value++;
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Настройки и профили НЕОСЬ удалены')),
         );
+      }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -971,6 +972,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
             ),
           ),
         );
+      }
     } finally {
       if (mounted) setState(() => _resetting = false);
     }
@@ -1088,8 +1090,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     return AnimatedBuilder(
       animation: _connectionWaveController,
       builder: (_, __) {
-        if (_connectionWaveController.value == 0)
+        if (_connectionWaveController.value == 0) {
           return const SizedBox.shrink();
+        }
 
         return Center(
           child: Opacity(

@@ -729,8 +729,9 @@ class NeosTheme {
           return _coldSilverMuted;
         }),
         trackColor: WidgetStateProperty.resolveWith<Color?>((states) {
-          if (states.contains(WidgetState.selected))
+          if (states.contains(WidgetState.selected)) {
             return _electricPurple.withValues(alpha: 0.3);
+          }
           return _graphite600;
         }),
         trackOutlineColor: WidgetStateProperty.resolveWith<Color?>((states) {
