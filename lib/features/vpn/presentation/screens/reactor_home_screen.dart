@@ -1,3 +1,5 @@
+import 'portal_game.dart';
+
 import 'package:neos/core/theme/portal_themes.dart';
 import 'package:neos/core/appearance.dart';
 import 'package:flutter/services.dart';
@@ -254,41 +256,66 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
               // Голографическая карта мира
               _buildHolographicMap(neos),
 
-              // Центральный энергетический портал
-              Center(
-                child: Stack(
-                  alignment: Alignment.center,
+              if (gameMode)
+                Column(
                   children: [
-                    IgnorePointer(child: _buildEnergyPortal(neos)),
-                    BlocBuilder<VPNBloc, VPNState>(
-                      builder: (context, state) => Semantics(
-                        button: true,
-                        enabled: !state.isConnecting,
-                        label: state.isConnected
-                            ? tr('Отключить VPN', 'Disconnect VPN')
-                            : tr('Включить VPN', 'Connect VPN'),
-                        child: GestureDetector(
-                          key: const Key('portal'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: state.isConnecting
-                              ? null
-                              : () => _onConnectPressed(context, state),
-                          child: const SizedBox.square(dimension: 112),
+                    _buildTopPanel(neos),
+                    Expanded(
+                      child: SafeArea(
+                        top: false,
+                        bottom: false,
+                        child: Flex(
+                          direction:
+                              MediaQuery.orientationOf(context) ==
+                                  Orientation.landscape
+                              ? Axis.horizontal
+                              : Axis.vertical,
+                          children: [
+                            Expanded(
+                              flex: 6,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  _portal(neos),
+                                  IgnorePointer(
+                                    child: _buildConnectionWave(neos),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Expanded(
+                              flex: 5,
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 6,
+                                ),
+                                child: PortalGame(),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
+                    _buildBottomPanel(neos),
                   ],
+                )
+              else ...[
+                _portal(neos),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: _buildTopPanel(neos),
                 ),
-              ),
-
-              // Верхняя панель: статус + сервер
-              _buildTopPanel(neos),
-
-              // Нижняя панель: кнопка подключения + статистика
-              _buildBottomPanel(neos),
-
-              // Анимация волны подключения
-              IgnorePointer(child: _buildConnectionWave(neos)),
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  child: _buildBottomPanel(neos),
+                ),
+                IgnorePointer(child: _buildConnectionWave(neos)),
+              ],
               if (_resetting)
                 const Positioned.fill(
                   child: ModalBarrier(
@@ -381,6 +408,58 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   }
 
   // MARK: - Energy Portal (Main Visual)
+
+  Widget _portal(NeosTheme neos) => BlocBuilder<VPNBloc, VPNState>(
+    builder: (context, vpn) => Center(
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          IgnorePointer(
+            child: gameMode
+                ? FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: SizedBox.square(
+                      dimension: 300,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Positioned.fill(
+                            child: CustomPaint(
+                              painter: DotPortal(
+                                _reactorController,
+                                _isOnline ? neos.iceBlue : neos.electricPurple,
+                                _isOnline ? neos.electricPurple : neos.iceBlue,
+                              ),
+                            ),
+                          ),
+                          _buildCore(_isOnline, _isConnecting, neos),
+                        ],
+                      ),
+                    ),
+                  )
+                : _buildEnergyPortal(neos),
+          ),
+          BlocBuilder<VPNBloc, VPNState>(
+            builder: (context, state) => Semantics(
+              button: true,
+              enabled: !state.isConnecting,
+              label: state.isConnected
+                  ? tr('Отключить VPN', 'Disconnect VPN')
+                  : tr('Включить VPN', 'Connect VPN'),
+              child: GestureDetector(
+                key: const Key('portal'),
+                behavior: HitTestBehavior.opaque,
+                onTap: state.isConnecting
+                    ? null
+                    : () => _onConnectPressed(context, state),
+                child: const SizedBox.square(dimension: 112),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget _buildEnergyPortal(NeosTheme neos) {
     return AnimatedBuilder(
@@ -616,10 +695,13 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   // MARK: - Top Panel
 
   Widget _buildTopPanel(NeosTheme neos) {
-    return Positioned(
-      top: MediaQuery.of(context).padding.top + 16,
-      left: 20,
-      right: 20,
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        MediaQuery.of(context).padding.top + 16,
+        20,
+        0,
+      ),
       child: BlocBuilder<VPNBloc, VPNState>(
         builder: (context, state) => Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -857,6 +939,15 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                   onSelectionChanged: (v) => changeAppearance(en: v.first),
                 ),
                 const SizedBox(height: 24),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(tr('Игровой режим', 'Game mode')),
+                  subtitle: Text(
+                    tr('Точечный портал и змейка', 'Dot portal and snake'),
+                  ),
+                  value: gameMode,
+                  onChanged: (v) => changeAppearance(game: v),
+                ),
                 Text(tr('Тема оформления', 'Appearance theme')),
                 const SizedBox(height: 12),
                 PortalThemes(key: ValueKey(rev)),
@@ -937,6 +1028,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       bloc.add(VPNLocalReset());
       english = false;
       palette = 0;
+      gameMode = true;
       appearance.value++;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -961,10 +1053,8 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     }
   }
 
-  Widget _buildBottomPanel(NeosTheme neos) => Positioned(
-    bottom: 0,
-    left: 16,
-    right: 16,
+  Widget _buildBottomPanel(NeosTheme neos) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16),
     child: SafeArea(
       top: false,
       child: BlocBuilder<VPNBloc, VPNState>(

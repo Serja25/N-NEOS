@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final appearance = ValueNotifier(0);
+bool gameMode = true;
 bool english = false;
 int palette = 0;
 const palettes = [
@@ -21,12 +22,17 @@ const palettes = [
 String tr(String ru, String en) => english ? en : ru;
 Future<void> loadAppearance() async {
   final p = await SharedPreferences.getInstance();
+  gameMode = p.getBool('neos.game') ?? true;
   english = p.getBool('neos.en') ?? false;
   palette = (p.getInt('neos.color') ?? 0).clamp(0, palettes.length - 1);
 }
 
-Future<void> changeAppearance({bool? en, int? color}) async {
+Future<void> changeAppearance({bool? en, int? color, bool? game}) async {
   final p = await SharedPreferences.getInstance();
+  if (game != null) {
+    await p.setBool('neos.game', game);
+    gameMode = game;
+  }
   if (en != null) {
     await p.setBool('neos.en', en);
     english = en;
