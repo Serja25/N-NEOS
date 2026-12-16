@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>НЕОСЬ — персональный VPN</title>
+<meta name="theme-color" content="#030306">
+<meta name="description" content="Персональный VPN НЕОСЬ. Подтвердите почту и подключитесь по QR-коду или файлу конфигурации.">
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true"><symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+<symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
+<symbol id="qr" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4v4m-7-1v1m7-7v.1M6.5 6.5v.1m11-.1v.1M6.5 17.5v.1"/></symbol>
+<symbol id="file" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 1 1 10 0v3m-5 5v2"/></symbol></svg>
+<main>
+<section class="hero" id="home">
+<div class="space"></div>
+<header class="wrap"><a class="brand" href="#home"><img src="mark.svg" alt="">НЕОСЬ</a>
+<nav id="links"><a href="#about">О сервисе</a><a href="#guide">Как подключиться</a><a href="#faq">Вопросы</a></nav>
+<button class="login" data-start="login"><svg><use href="#person"/></svg>Войти</button>
+<button id="menu" aria-label="Меню" aria-controls="links" aria-expanded="false">☰</button></header>
+<div class="wrap intro">
+<div class="eyebrow"><i></i> Персональный VPN</div>
+<h1>Доступ к<br><span>иному уровню</span></h1>
+<p>Защищённое соединение для ваших устройств. Подтвердите почту и&nbsp;получите личный QR-код или&nbsp;файл настроек WireGuard.</p>
+<div class="actions"><button class="primary" data-start>Получить доступ <svg><use href="#arrow"/></svg></button><a href="#guide" class="guide-link">Как это работает <svg><use href="#arrow"/></svg></a></div>
+</div>
+<div class="wrap base"><a class="down" href="#about" aria-label="О сервисе"><svg><use href="#arrow"/></svg></a><span>Листайте вниз</span><div class="line"></div><span class="coordinates">NEOS &nbsp; / &nbsp; WG–01</span><b class="bars"></b></div>
+</section>
+<section class="wrap section" id="about">
+<div class="eyebrow">01 &nbsp; / &nbsp; О сервисе</div>
+<h2>Один профиль. <span>Два способа подключения.</span></h2>
+<p class="lead">НЕОСЬ создаёт зашифрованный туннель между устройством и VPN-сервером. Выберите удобный способ импорта настроек WireGuard.</p>
+<div class="formats"><article><svg><use href="#qr"/></svg><h3>QR-код</h3><p>Откройте сайт на компьютере и отсканируйте код в приложении на телефоне.</p></article><article><svg><use href="#file"/></svg><h3>Файл .conf</h3><p>Скачайте профиль на своё устройство. Импортируйте его в WireGuard или в совместимый роутер.</p></article></div>
+</section>
+<section id="guide" class="wrap section duo">
+<div><div class="eyebrow">02 &nbsp; / &nbsp; Настройка</div><h2>Как подключиться</h2><button class="primary" data-start>Получить доступ <svg><use href="#arrow"/></svg></button></div>
+<div><div class="tabs" role="group" aria-label="Устройство"><button aria-pressed="true">iPhone</button><button>Android</button><button>Компьютер</button><button>Keenetic</button></div>
+<ol id="steps" aria-live="polite"></ol></div>
+</section>
+<section class="wrap section duo" id="faq"><div><div class="eyebrow">03 &nbsp; / &nbsp; Помощь</div><h2>Вопросы</h2></div>
+<div><details><summary>Как получить профиль?</summary><p>Нажмите «Получить доступ», укажите почту и введите шестизначный код из письма. На сайте откроются QR-код и файл .conf. Письмо содержит только код входа.</p></details>
+<details><summary>Можно ли использовать профиль повторно?</summary><p>На один адрес выдаётся один личный профиль. Войдите по тому же адресу, чтобы снова открыть настройки. Для одновременной работы на двух устройствах нужны разные профили.</p></details>
+<details><summary>Что делать, если письмо не пришло?</summary><p>Проверьте адрес и папку «Спам». Через минуту можно запросить новый код. Каждый код действителен 10 минут.</p></details>
+<details><summary>Как хранить настройки?</summary><p>QR-код и файл содержат личный ключ. Не пересылайте их и не публикуйте снимки экрана. Если ключ стал доступен другому человеку, попросите администратора отозвать профиль.</p></details>
+<details><summary>Какие данные сохраняет НЕОСЬ?</summary><p>Для выдачи и повторного получения профиля сервис хранит адрес почты, зашифрованную конфигурацию, данные профиля, время последнего обмена ключами и счётчики трафика. При активации QR в приложении НЕОСЬ администратору могут быть видны устройство и примерный город по IP.</p></details></div>
+</section></main>
+<footer class="wrap"><a class="brand" href="#home"><img src="mark.svg" alt="">НЕОСЬ</a><a href="#home">Наверх ↑</a></footer>
+<dialog id="access" aria-labelledby="heading"><button id="close" aria-label="Закрыть">×</button>
+<div class="eyebrow"><i></i> НЕОСЬ &nbsp; / &nbsp; VPN</div>
+<h2 id="heading">Получить доступ</h2>
+<form id="mail"><p id="prompt"></p><label>Электронная почта<input type="email" name="email" required autocomplete="email" placeholder="name@example.com" maxlength="160"></label><button class="primary">Получить код <svg><use href="#arrow"/></svg></button></form>
+<form id="verify" hidden><p id="destination"></p><label>Код из письма<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code" placeholder="000000"></label><button class="primary">Открыть профиль <svg><use href="#arrow"/></svg></button><button type="button" class="text" id="back">Изменить почту или запросить код</button></form>
+<div id="result" hidden><p id="server"></p><img id="image" alt="Личный QR-код WireGuard"><a class="primary" id="download" download="NEOS.conf">Скачать .conf <svg><use href="#file"/></svg></a><button class="text" id="help">Инструкция по подключению</button>
+<small>QR-код и файл содержат личный ключ. Не передавайте их другим людям.</small></div>
+<p role="alert" id="error"></p>
+</dialog>
+</body></html>

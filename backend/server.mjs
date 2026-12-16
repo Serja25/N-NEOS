@@ -1,3 +1,4 @@
+import {installSite} from './provision/site.mjs';
 import {awgScript,parseAwg,awgProfile} from './provision/awg.mjs';
 import {installPhones} from './provision/phones.mjs';
 import {lookupCity} from './provision/activation-city.mjs';
@@ -9,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import express from 'express';
 import QRCode from 'qrcode';
-import { Client } from 'ssh2';
+import ssh2 from 'ssh2';
+const {Client,utils:sshUtils}=ssh2;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDirectory = path.dirname(process.env.NEOS_DB_PATH || path.join(here, 'data', 'neos.sqlite'));
@@ -277,7 +279,7 @@ function probeSshHostKey(host, port) {
   });
 }
 
-function runRemoteCommand(client, command, input = '', timeoutMs = 180000, secret = '') {
+function runRemoteCommand(client, command, input = '', timeoutMs = 180000, secret = '', progress = null) {
   return new Promise((resolve, reject) => {
     client.exec(command, (error, stream) => {
       if (error) return reject(error);
@@ -297,7 +299,7 @@ function runRemoteCommand(client, command, input = '', timeoutMs = 180000, secre
         return next;
       };
       stream.on('data', (chunk) => {
-        try { stdout = append(stdout, chunk); } catch (streamError) { outputError = streamError; stream.close(); }
+        try { stdout = append(stdout, chunk); progress?.(stdout); } catch (streamError) { outputError = streamError; stream.close(); }
       });
       stream.stderr.on('data', (chunk) => {
         try { stderr = append(stderr, chunk); } catch (streamError) { outputError = streamError; stream.close(); }
@@ -322,7 +324,7 @@ function runRemoteCommand(client, command, input = '', timeoutMs = 180000, secre
   });
 }
 
-function provisionVpn({ host, sshPort, username, password, fingerprint, wgPort, awgPort, autoPorts }) {
+function provisionVpn({ serverId, controlPublic, host, sshPort, username, password, fingerprint, wgPort, awgPort, autoPorts }) {
   return new Promise((resolve, reject) => {
     const client = new Client();
     let finished = false;
@@ -345,6 +347,10 @@ function provisionVpn({ host, sshPort, username, password, fingerprint, wgPort, 
         if (identity.code !== 0 || !/^\s*\d+\s*$/.test(identity.stdout)) throw new Error('Не удалось определить права SSH-пользователя.');
         const isRoot = identity.stdout.trim() === '0';
         const script = fs.readFileSync(installerPath, 'utf8').replace(/\r/g, '')
+           .replace('__CONTROL_PUBLIC__',controlPublic)
+          .replace('__CONTROL_ID__',serverId)
+          .replace('__CONTROL_PY__',()=>fs.readFileSync(path.join(here,'provision','issue.py'),'utf8').replace(/\r/g,'').replace("return 'ready'", "Path('/run/neos-"+serverId+".ready').touch()\n        return 'ready'"))
+          .replace('__CONTROL_AWG__',()=>fs.readFileSync(path.join(here,'provision','awg.sh'),'utf8').replace(/\r/g,''))
           .replace('__WG_PORT__', String(wgPort))
           .replace('__AWG_PORT__', String(awgPort))
           .replace('__AUTO__', autoPorts ? '1' : '0');
@@ -359,7 +365,12 @@ function provisionVpn({ host, sshPort, username, password, fingerprint, wgPort, 
             input = `${password}\n${script}`;
           }
         }
-        const result = await runRemoteCommand(client, command, input, 600000, password);
+        let check;
+        const result = await runRemoteCommand(client, command, input, 600000, password, text=>{
+          const m=text.match(/^NEOS_CONTROL:([A-Za-z0-9+/]{43}=)\r?$/m);
+          if(m&&!check)check=controlRequest({id:serverId,ssh_host:host,ssh_port:sshPort,
+            ssh_fingerprint:fingerprint,wg_public_key:m[1]},'check').catch(()=>null);
+        });
         if (result.code !== 0) {
           const detail = result.stderr.split('\n').find(line => line.startsWith('NEOS_ERROR:'))?.slice(11);
           throw new Error(detail ? `Настройка остановлена: ${detail}` : 'Установка VPN прервана. Проверьте доступность пакетов, сети и права SSH.');
@@ -375,6 +386,8 @@ function provisionVpn({ host, sshPort, username, password, fingerprint, wgPort, 
           || details.port === details.awgPort || (!autoPorts && (details.port !== wgPort || details.awgPort !== awgPort))) {
           throw new Error('VPS не подтвердил порты VPN.');
         }
+        if(!check || await check!=='ready')throw Error('Ключ управления не подтверждён.');
+        clearTimeout(timeout);
         finish(null, details);
       } catch (error) {
         clearTimeout(timeout);
@@ -509,7 +522,65 @@ function cidrsOverlap(firstCidr, secondCidr) {
   return ((first.address & mask) >>> 0) === ((second.address & mask) >>> 0);
 }
 
-function parsePeerRequest(body) {
+const issueSocket = path.join(dataDirectory,'neos-mobile.sock');
+const controlDirectory = path.join(dataDirectory,'control');
+fs.mkdirSync(controlDirectory,{recursive:true,mode:0o700});
+function controlPath(id) {
+  if(!/^[a-f0-9-]{36}$/.test(id))return null;
+  return path.join(controlDirectory,id+'.key');
+}
+function remoteManaged(server) {
+  const file=controlPath(server?.id);
+  return Boolean(file && server.ssh_fingerprint && server.wg_public_key && server.ssh_host && fs.existsSync(file));
+}
+async function controlRequest(server,op,args={}) {
+  const client=new Client();
+  try {
+    await new Promise((resolve,reject)=>{
+      client.on('error',reject).once('close',()=>reject(Error())).once('ready',resolve);
+      client.connect({host:server.ssh_host,port:server.ssh_port||22,username:'root',
+        privateKey:fs.readFileSync(controlPath(server.id)),readyTimeout:6500,
+        hostVerifier:key=>sshFingerprint(key)===server.ssh_fingerprint});
+    });
+    const data=JSON.stringify({...args,server:server.wg_public_key,op})+'\n';
+    const reply=await runRemoteCommand(client,'neos-control',data,op.endsWith('-status')?7000:20000);
+    if(reply.code!==0) throw Error();
+    const {result}=JSON.parse(reply.stdout);
+    if(typeof result!=='string'||(op==='check'?result!=='ready':
+      !['info','wg-status','awg-status'].includes(op)&&result.trim()!=='NEOS_OK'))throw Error();
+    return result;
+  } catch {
+    throw Error('Нет подтверждения от службы НЕОСЬ. Проверьте доступность VPS и ключ управления.');
+  } finally {client.end();}
+}
+function managedMobile(server) {
+  if(remoteManaged(server)) return true;
+  return Boolean(server && server.ssh_host===process.env.NEOS_MOBILE_HOST &&
+    server.wg_public_key && server.wg_public_key===process.env.NEOS_MOBILE_KEY);
+}
+function issueMobile(server, op, args={}) {
+  if(remoteManaged(server))return controlRequest(server,op,args);
+  if (!managedMobile(server)) throw Error('Сервер не настроен для автоматической выдачи.');
+  return new Promise((resolve,reject)=>{
+    const socket=net.createConnection(issueSocket);
+    const fail=()=>{socket.destroy();reject(Error('Служба управления VPN не выполнила операцию. Проверьте состояние профиля на VPS.'));};
+    let text='';
+    socket.setEncoding('utf8');
+    socket.setTimeout(18000,fail);
+    socket.on('error',fail);
+    socket.once('connect',()=>socket.write(JSON.stringify({...args,server:server.wg_public_key,op})+'\n'));
+    socket.on('data',part=>{text+=part;if(text.length>131072)fail();});
+    socket.on('end',()=>{
+      try {
+        const {result}=JSON.parse(text);
+        if(typeof result!=='string'||(!['info','wg-status','awg-status'].includes(op)&&result.trim()!=='NEOS_OK'))return fail();
+        resolve(result);
+      } catch {fail();}
+    });
+  });
+}
+
+function parsePeerRequest(body, automatic=false) {
   const name = cleanText(body.name, 'Имя устройства', 60);
   const selection = String(body.deviceType ?? 'mobile').trim();
   const protocol = selection.startsWith('awg-') ? 'awg' : 'wg';
@@ -521,8 +592,8 @@ function parsePeerRequest(body) {
   const { ownerName, ownerEmail } = scanLater
     ? {ownerName:null,ownerEmail:null}
     : parsePeerOwner(body);
-  const password = body.password;
-  if (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password)) {
+  const password = automatic ? null : body.password;
+  if (!automatic && (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password))) {
     throw new Error('Введите SSH-пароль сервера. Пароль нужен только для этой операции.');
   }
   return { name, protocol, deviceType, routerLanSubnet, ownerName, ownerEmail, password };
@@ -682,7 +753,7 @@ function parseSshProvisionInput(body) {
 }
 
 function mapServer(row) {
-  return { ...row, ping: row.ping == null ? null : Number(row.ping), load: Number(row.load) };
+  return { ...row, automaticIssue:managedMobile(row), ping: row.ping == null ? null : Number(row.ping), load: Number(row.load) };
 }
 
 function mapUser(row) {
@@ -781,6 +852,10 @@ function requireUser(req, res, next) {
 }
 
 const phones = installPhones(app, db, requireAdmin, allowOperation, parsePeerOwner, lookupCity);
+installSite({app,db,limit:allowOperation,keys:makeWireGuardClientKeys,address:peerAddress,
+  managed:managedMobile,issue:(...args)=>issueMobile(...args),phones,owner:resolvePeerOwner,
+  recount:recalculateUserDevices,activity:addActivity});
+
 
 app.get('/api/health', (_req, res) => res.json({ data: { status: 'ok', api: 'neos-control', vpnAdapter: 'ssh-wireguard-provisioner' } }));
 
@@ -968,7 +1043,7 @@ app.get('/api/admin/overview', requireAdmin, (_req, res) => {
 });
 
 app.get('/api/admin/servers', requireAdmin, (_req, res) => {
-  const rows = db.prepare('SELECT * FROM servers ORDER BY created_at DESC').all().map(mapServer);
+  const rows = db.prepare('SELECT * FROM servers ORDER BY created_at DESC').all().map(row=>({...mapServer(row),automaticIssue:managedMobile(row)}));
   res.json({ data: rows });
 });
 
@@ -1018,8 +1093,8 @@ app.patch('/api/admin/servers/:id/peers/:peerId/owner', requireAdmin, (req, res)
 app.post('/api/admin/servers/:id/peers/status', requireAdmin, async (req, res) => {
   const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
   if (!server) return reject(res, 404, 'Сервер не найден.');
-  let password = req.body?.password;
-  if (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password)) {
+  let password = managedMobile(server) ? null : req.body?.password;
+  if (!managedMobile(server) && (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password))) {
     if (req.body && typeof req.body === 'object') delete req.body.password;
     return reject(res, 400, 'Введите SSH-пароль VPS для проверки текущих подключений.');
   }
@@ -1028,16 +1103,16 @@ app.post('/api/admin/servers/:id/peers/status', requireAdmin, async (req, res) =
   const limitKey = `peer-status:${server.id}:${req.admin.id}`;
   if (!allowOperation(limitKey, 30, 60 * 60 * 1000)) return reject(res, 429, 'Слишком много проверок подключений. Подождите час.');
   try {
-    const observedFingerprint = await probeSshHostKey(server.ssh_host, server.ssh_port || 22);
+    const observedFingerprint = managedMobile(server) ? server.ssh_fingerprint : await probeSshHostKey(server.ssh_host, server.ssh_port || 22);
     if (observedFingerprint !== server.ssh_fingerprint) throw new Error('SSH-отпечаток изменился. Сверьте его с консолью VPS.');
     const iface = server.wg_interface || 'neos0';
     if (!/^[A-Za-z0-9_.-]{1,15}$/.test(iface)) throw new Error('В настройках VPS указан некорректный интерфейс WireGuard.');
     const script = `set -Eeuo pipefail\nIFACE='${iface}'\nwg show "$IFACE" >/dev/null 2>&1 || { echo 'Интерфейс WireGuard не запущен.' >&2; exit 32; }\nprintf 'NEOS_HANDSHAKES\\n'\nwg show "$IFACE" latest-handshakes\nprintf 'NEOS_TRANSFERS\\n'\nwg show "$IFACE" transfer`;
-    const output = await runWireGuardAdminCommand(server, password, script);
+    const output = managedMobile(server) ? {stdout:await issueMobile(server,'wg-status')} : await runWireGuardAdminCommand(server, password, script);
     const status = readWireGuardPeerStatus(output.stdout);
     const rows = db.prepare("SELECT id, protocol, public_key FROM wireguard_peers WHERE server_id = ? AND status = 'active'").all(server.id);
     const awgStatus = rows.some(p => p.protocol === 'awg')
-      ? readWireGuardPeerStatus(await runAwg(server,password,'status')) : null;
+      ? readWireGuardPeerStatus(managedMobile(server) ? await issueMobile(server,'awg-status') : await runAwg(server,password,'status')) : null;
     const updateStatus = db.prepare('UPDATE wireguard_peers SET last_handshake_at = ?, bytes_received = ?, bytes_sent = ? WHERE id = ?');
     db.transaction(() => {
       for (const peer of rows) {
@@ -1065,16 +1140,18 @@ app.post('/api/admin/servers/:id/peers/status', requireAdmin, async (req, res) =
 });
 
 app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
+  const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
+  const automatic = managedMobile(server);
   let input;
   try {
     const body = req.body || {};
     if (body.deviceType === 'iphone') {
       const phone = phones.recipient(body.phoneId);
       if (!phone) throw new Error('Сначала привяжите iPhone и выберите его в списке.');
-      input = parsePeerRequest({...body, deviceType:'mobile', ownerName:phone.owner_name, ownerEmail:phone.email});
+      input = parsePeerRequest({...body, deviceType:'mobile', ownerName:phone.owner_name, ownerEmail:phone.email},automatic);
       input.phone = phone;
     } else {
-      input = parsePeerRequest(body);
+      input = parsePeerRequest(body,automatic);
     }
   }
   catch (error) {
@@ -1082,7 +1159,7 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
     return reject(res, 400, error.message);
   }
   if (req.body && typeof req.body === 'object') delete req.body.password;
-  const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
+
   if (!server) { input.password = ''; return reject(res, 404, 'Сервер не найден.'); }
   if (!server.provisioned_at || !server.wg_public_key || !server.ssh_fingerprint) {
     input.password = '';
@@ -1107,10 +1184,10 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
   let peerId, awgPending;
   let createdOwnerId;
   try {
-    const observedFingerprint = await probeSshHostKey(server.ssh_host, server.ssh_port || 22);
+    const observedFingerprint = automatic ? server.ssh_fingerprint : await probeSshHostKey(server.ssh_host, server.ssh_port || 22);
     if (observedFingerprint !== server.ssh_fingerprint) throw new Error('SSH-отпечаток изменился. Сверьте его с консолью VPS.');
     const awg = input.protocol === 'awg';
-    const details = awg ? await runAwg(server,input.password,'info') : null;
+    const details = awg ? (automatic ? await issueMobile(server,'info') : await runAwg(server,input.password,'info')) : null;
     const info = awg ? parseAwg(details,db.prepare("SELECT address FROM wireguard_peers WHERE server_id=? AND status IN ('pending','active')").all(server.id).map(r=>r.address)) : null;
     const ownerResult = input.ownerEmail ? resolvePeerOwner(input.ownerName, input.ownerEmail, !input.phone) : null;
     const owner = ownerResult?.user;
@@ -1180,7 +1257,10 @@ if [ -n "$ROUTER_LAN_SUBNET" ] && ! ip route replace "$ROUTER_LAN_SUBNET" dev "$
   exit 36
 fi
 echo NEOS_PEER_CREATED`;
-    if (awg) {
+    if (automatic) {
+      if (awg) await issueMobile(server,'add',{pub:publicKey,psk,addr:address,expected:info.server,port:info.port});
+      else await issueMobile(server,'wg',{pub:publicKey,addr:address,lan:input.routerLanSubnet});
+    } else if (awg) {
       awgPending=publicKey;
       await runAwg(server,input.password,'add',{pub:publicKey,psk,addr:address,expected:info.server,port:info.port});
     } else await runWireGuardAdminCommand(server, input.password, script);
@@ -1218,8 +1298,8 @@ app.delete('/api/admin/servers/:id/peers/:peerId', requireAdmin, async (req, res
   const peer = db.prepare('SELECT * FROM wireguard_peers WHERE id = ? AND server_id = ?').get(req.params.peerId, server.id);
   if (!peer) return reject(res, 404, 'Устройство не найдено.');
   if (peer.status === 'revoked') return res.json({ data: { revoked: true } });
-  const password = req.body?.password;
-  if (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password)) {
+  const password = managedMobile(server) ? null : req.body?.password;
+  if (!managedMobile(server) && (typeof password !== 'string' || password.length < 1 || password.length > 200 || /[\r\n\0]/.test(password))) {
     if (req.body && typeof req.body === 'object') delete req.body.password;
     return reject(res, 400, 'Введите SSH-пароль сервера. Пароль нужен только для этой операции.');
   }
@@ -1227,7 +1307,7 @@ app.delete('/api/admin/servers/:id/peers/:peerId', requireAdmin, async (req, res
   const limitKey = `peer:${server.id}:${req.admin.id}`;
   if (!allowOperation(limitKey, 12, 60 * 60 * 1000)) return reject(res, 429, 'Слишком много операций с устройствами. Подождите час.');
   try {
-    const observedFingerprint = await probeSshHostKey(server.ssh_host, server.ssh_port || 22);
+    const observedFingerprint = managedMobile(server) ? server.ssh_fingerprint : await probeSshHostKey(server.ssh_host, server.ssh_port || 22);
     if (observedFingerprint !== server.ssh_fingerprint) throw new Error('SSH-отпечаток изменился. Сверьте его с консолью VPS.');
     const publicKey = safePeerKey(peer.public_key);
     const marker = `# NEOS-PEER ${publicKey}`;
@@ -1248,7 +1328,10 @@ if [ -n "$ROUTER_LAN_SUBNET" ] && ! grep -Fq "$ROUTER_LAN_SUBNET" "$CONFIG"; the
   ip route del "$ROUTER_LAN_SUBNET" dev "$IFACE" 2>/dev/null || true
 fi
 echo NEOS_PEER_REVOKED`;
-    if(peer.protocol==='awg') await runAwg(server,password,'remove',{pub:publicKey});
+    if (managedMobile(server)) {
+      await issueMobile(server,peer.protocol==='awg'?'awg-remove':'wg-remove',
+        {pub:publicKey,addr:peer.address,lan:peer.router_lan_subnet});
+    } else if(peer.protocol==='awg') await runAwg(server,password,'remove',{pub:publicKey});
     else await runWireGuardAdminCommand(server, password, script);
     db.transaction(() => {
       db.prepare("UPDATE wireguard_peers SET status = 'revoked', revoked_at = ? WHERE id = ?").run(nowIso(), peer.id);
@@ -1306,9 +1389,19 @@ app.post('/api/admin/servers/provision', requireAdmin, async (req, res) => {
   try {
     const observedFingerprint = await probeSshHostKey(input.host, input.sshPort);
     if (observedFingerprint !== input.fingerprint) return reject(res, 409, 'SSH-отпечаток изменился после проверки. Проверьте сервер и повторите шаг.');
-    const result = await provisionVpn(input);
-    const timestamp = nowIso();
     const serverId = id();
+    const pair=sshUtils.generateKeyPairSync('ed25519');
+    const controlPublic=pair.public.trim().split(/\s+/).slice(0,2).join(' ');
+    if(!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(controlPublic))throw Error('Ошибка ключа управления.');
+    fs.writeFileSync(controlPath(serverId),pair.private,{mode:0o600,flag:'wx'});
+    let result;
+    try {
+      result=await provisionVpn({...input,serverId,controlPublic});
+    } catch(error) {
+      if(error.message.startsWith('Настройка остановлена:'))fs.unlinkSync(controlPath(serverId));
+      throw error;
+    }
+    const timestamp = nowIso();
     const endpoint = `${input.host}:${result.port}`;
     db.prepare(`INSERT INTO servers(
       id, name, country, code, endpoint, status, load, ping,
@@ -1363,11 +1456,153 @@ app.delete('/api/admin/servers/:id', requireAdmin, (req, res) => {
   const activePeers = Number(db.prepare("SELECT COUNT(*) AS count FROM wireguard_peers WHERE server_id = ? AND status IN ('pending', 'active')").get(server.id).count);
   if (activePeers > 0) return reject(res, 409, 'Сначала отзовите все активные устройства на этом сервере.');
   db.prepare('DELETE FROM servers WHERE id = ?').run(server.id);
+  const file=controlPath(server.id);
+  if(file && fs.existsSync(file))fs.unlinkSync(file);
   addActivity('Удалён узел из реестра', server.name);
   res.json({ data: { deleted: true } });
 });
 
-app.get('/api/admin/users', requireAdmin, (req, res) => {
+app.post('/api/admin/users', requireAdmin, (req, res) => {
+  let input;
+  try { input = parsePeerOwner(req.body || {}); }
+  catch (error) { return reject(res, 400, error.message); }
+  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(input.ownerEmail)) {
+    return reject(res, 409, 'Пользователь с такой почтой уже есть в списке.');
+  }
+  const {user} = resolvePeerOwner(input.ownerName, input.ownerEmail, false);
+  return res.status(201).json({data:{id:user.id, name:user.name, email:user.email}});
+});
+
+// Share each short-lived snapshot between administrators. Only collect public
+// handshake times and byte counts from the pinned local VPN service.
+let polling;
+let snapshot;
+async function directorySnapshot() {
+  if (polling) return polling;
+  if (snapshot && Date.now()-snapshot.at < 6500) return snapshot;
+  polling = (async()=>{
+    const states = new Map(), samples=new Map();
+    const servers = db.prepare("SELECT * FROM servers WHERE provisioned_at IS NOT NULL").all().filter(managedMobile);
+    const update = db.prepare("UPDATE wireguard_peers SET last_handshake_at=COALESCE(?,last_handshake_at),bytes_received=?,bytes_sent=? WHERE id=? AND status='active' AND public_key=?");
+    const save = db.transaction((rows,status)=>{
+      for (const row of rows) {
+        const key=row.public_key;
+        if(!status.handshakes.has(key)) continue;
+        const stamp=status.handshakes.get(key);
+        const last=stamp>0?new Date(stamp*1000).toISOString():null;
+        const bytes=status.transfers.get(key);
+        if(bytes)samples.set(row.id,{...bytes,at:Date.now()});
+        update.run(last,bytes?.received||0,bytes?.sent||0,row.id,key);
+        states.set(row.id,peerConnectionState(last));
+      }
+    });
+    await Promise.all(servers.map(async server=>{
+      const peers=db.prepare("SELECT id,protocol,public_key FROM wireguard_peers WHERE server_id=? AND status='active'").all(server.id);
+      await Promise.all(['wg','awg'].map(async protocol=>{
+        const rows=peers.filter(p=>(p.protocol||'wg')===protocol);
+        if(!rows.length)return;
+        try {
+          const output=await issueMobile(server,protocol+'-status');
+          save(rows,readWireGuardPeerStatus(output));
+        } catch { /* Missing protocol data stays unknown, never assumed offline. */ }
+      }));
+    }));
+    snapshot={states,samples,at:Date.now()};
+    return snapshot;
+  })();
+  try {return await polling;} finally {polling=null;}
+}
+
+const changingUsers=new Set();
+function ownedProfiles(uid){
+  return db.prepare('SELECT * FROM wireguard_peers WHERE user_id=? ORDER BY id').all(uid);
+}
+function removeUserRecords(user){
+  db.transaction(()=>{
+    if(ownedProfiles(user.id).some(p=>p.status!=='revoked'))throw Error('Появился новый профиль. Обновите список.');
+    if(db.prepare(`SELECT 1 FROM phone_profiles f JOIN phone_keys k ON k.pub=f.pub
+      JOIN phones p ON p.id=k.phone JOIN wireguard_peers w ON w.id=f.peer
+      WHERE p.email=? AND w.user_id IS NOT ?`).get(user.email,user.id))
+      throw Error('К телефону привязан профиль другого владельца. Сначала проверьте привязки.');
+    db.prepare('DELETE FROM phone_qr_claims WHERE account=? OR peer IN (SELECT id FROM wireguard_peers WHERE user_id=?)').run(user.id,user.id);
+    db.prepare('DELETE FROM wireguard_peers WHERE user_id=?').run(user.id);
+    db.prepare('DELETE FROM phones WHERE email=?').run(user.email);
+    db.prepare('DELETE FROM user_sessions WHERE user_id=?').run(user.id);
+    db.prepare('DELETE FROM subscriptions WHERE user_id=?').run(user.id);
+    db.prepare('DELETE FROM users WHERE id=?').run(user.id);
+    addActivity('Пользователь удалён','Профили и привязки удалены');
+  })();
+}
+function standaloneProfiles(id,owner=null){
+  return db.prepare('SELECT * FROM wireguard_peers WHERE id=? AND user_id IS ?').all(id,owner);
+}
+async function manageUser(req,res){
+  const single=!!req.params.peer;
+  const read=()=>single?standaloneProfiles(req.params.peer,req.params.id):ownedProfiles(req.params.id);
+  const user=single?{id:req.params.id||"peer:"+req.params.peer}:db.prepare('SELECT id,email FROM users WHERE id=?').get(req.params.id);
+  if(!user)return reject(res,404,'Пользователь не найден.');
+  const deleting=req.method==='DELETE';
+  const profiles=read();
+  if(single&&!profiles.length)return reject(res,409,'Профиль удалён или уже назначен пользователю.');
+  const active=profiles.filter(p=>p.status==='active');
+  if(changingUsers.has(user.id)||profiles.some(p=>p.status==='pending')||
+     req.body?.confirm!==(deleting?'delete':'revoke')||
+     !Array.isArray(req.body?.profiles)||JSON.stringify(req.body.profiles.slice().sort())!==JSON.stringify(active.map(p=>p.id).sort()))
+    return reject(res,409,'Список профилей изменился или операция уже выполняется. Обновите список.');
+  const jobs=active.map(peer=>({peer,server:db.prepare('SELECT * FROM servers WHERE id=?').get(peer.server_id)}));
+  if(jobs.some(j=>!managedMobile(j.server)))return reject(res,409,'Для одного из серверов нет автоматического управления. Сначала отзовите его профили в разделе серверов.');
+  changingUsers.add(user.id);
+  let count=0;
+  try {
+    for(const {peer,server} of jobs){
+      if(!read().some(p=>p.id===peer.id&&p.status==='active'))throw Error('Список профилей изменился.');
+      await issueMobile(server,peer.protocol==='awg'?'awg-remove':'wg-remove',
+        {pub:safePeerKey(peer.public_key),addr:peer.address,lan:peer.router_lan_subnet});
+      db.transaction(()=>{
+        db.prepare("UPDATE wireguard_peers SET status='revoked',revoked_at=? WHERE id=?").run(nowIso(),peer.id);
+        const owner=db.prepare('SELECT user_id FROM wireguard_peers WHERE id=?').get(peer.id);
+        if(owner?.user_id)recalculateUserDevices(owner.user_id);
+      })();
+      count++;
+    }
+    if(read().some(p=>p.status!=='revoked'))throw Error('Появился новый профиль.');
+    if(single&&deleting){
+      db.transaction(()=>{
+        const removed=db.prepare("DELETE FROM wireguard_peers WHERE id=? AND user_id IS ? AND status='revoked'").run(req.params.peer,req.params.id??null);
+        if(!removed.changes)throw Error('Профиль уже изменился. Обновите список.');
+        recalculateUserDevices(req.params.id);
+        addActivity('Удалён профиль VPN','Профиль удалён');
+      })();
+    }else if(deleting)removeUserRecords(user);
+    else addActivity('Отозван доступ VPN','Отозвано профилей — '+count);
+    res.json({data:{deleted:deleting,revoked:count}});
+  }catch(error){
+    const reason=error.code ? 'Ошибка сохранения данных.' : error.message;
+    return reject(res,502,'Запись сохранена. Отозвано '+count+' из '+active.length+'. '+reason);
+  }finally{changingUsers.delete(user.id);}
+}
+app.post('/api/admin/users/:id/revoke',requireAdmin,manageUser);
+app.delete('/api/admin/users/:id',requireAdmin,manageUser);
+
+app.post('/api/admin/unassigned/:peer/revoke',requireAdmin,manageUser);
+app.delete('/api/admin/unassigned/:peer',requireAdmin,manageUser);
+app.post('/api/admin/users/:id/profiles/:peer/revoke',requireAdmin,manageUser);
+app.delete('/api/admin/users/:id/profiles/:peer',requireAdmin,manageUser);
+app.get(['/api/admin/users/:id/profiles/:peer/connection','/api/admin/users/:id/connection','/api/admin/unassigned/:peer/connection'],requireAdmin,async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  const live=await directorySnapshot();
+  if(!req.params.peer&&!db.prepare('SELECT 1 FROM users WHERE id=?').get(req.params.id))return reject(res,404,'Пользователь удалён.');
+  const entries=req.params.peer?standaloneProfiles(req.params.peer,req.params.id):ownedProfiles(req.params.id);
+  if(req.params.peer&&!entries.length)return reject(res,404,'Профиль больше не доступен.');
+  const profiles=entries.filter(p=>p.status==='active').map(p=>({
+    id:p.id,state:live.states.get(p.id)||'unknown',sample:live.samples.get(p.id)||null
+  }));
+  res.json({data:{profiles,checkedAt:live.at}});
+});
+
+app.get('/api/admin/users', requireAdmin, async (req, res) => {
+  const live=req.query.include==='unassigned' ? await directorySnapshot() : null;
+  res.set('Cache-Control','no-store');
   const rows = db.prepare(`SELECT users.id, users.name, users.email, users.plan, users.devices, users.state, users.created_at, users.updated_at,
       (SELECT COUNT(*) FROM wireguard_peers WHERE wireguard_peers.user_id = users.id AND wireguard_peers.source = 'qr') AS qr_profiles,
       (SELECT COUNT(*) FROM wireguard_peers WHERE wireguard_peers.user_id = users.id AND wireguard_peers.status = 'active') AS active_devices,
@@ -1375,15 +1610,27 @@ app.get('/api/admin/users', requireAdmin, (req, res) => {
     FROM users ORDER BY users.created_at DESC`).all().map(mapUser);
   const users = phones.withPhones(rows);
   if (req.query.include !== 'unassigned') return res.json({data: users});
-  // Keep old, unnamed profiles visible without inventing account email addresses.
-  const unassigned = db.prepare(`SELECT w.id,w.name,w.server_id,s.name AS server_name,
-      w.protocol,w.device_type,w.source, w.created_at,w.last_handshake_at,
-      c.peer IS NOT NULL AS can_claim
-    FROM wireguard_peers w JOIN servers s ON s.id=w.server_id
+  const profiles = db.prepare(`SELECT w.id,w.user_id,w.name,w.server_id,s.name AS server_name,
+      w.protocol,w.device_type,w.source,w.address,w.status,w.created_at,w.last_handshake_at,
+      c.peer IS NOT NULL AND c.scanned_at IS NULL AS can_claim
+    FROM wireguard_peers w LEFT JOIN servers s ON s.id=w.server_id
     LEFT JOIN phone_qr_claims c ON c.peer=w.id
-    WHERE w.user_id IS NULL AND w.status='active'
     ORDER BY w.created_at DESC`).all();
-  res.json({data: {users,unassigned}});
+  const owners = new Map(users.map(user => [user.id,user]));
+  const unassigned = [];
+  for (const user of users) user.profiles = [];
+  for (const peer of profiles) {
+    peer.connection_state=peer.status==='active' ? live.states.get(peer.id) || 'unknown' : 'no_device';
+    if(peer.connection_state==='never' && peer.last_handshake_at) peer.connection_state='previous';
+    const owner = owners.get(peer.user_id);
+    if (owner) owner.profiles.push(peer);
+    else unassigned.push(peer);
+  }
+  for(const user of users){
+    const labels=user.profiles.map(p=>p.connection_state);
+    user.connection_state=['recent','unknown','previous','never'].find(x=>labels.includes(x))||'no_device';
+  }
+  res.json({data: {users,unassigned,checkedAt:live.at,unknown:profiles.filter(p=>p.connection_state==='unknown').length}});
 });
 
 app.get('/api/admin/plans', requireAdmin, (_req, res) => {

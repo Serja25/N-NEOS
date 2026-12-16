@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#08090d" />
     <title>НЕОСЬ — Панель оператора</title>
-    <link rel="stylesheet" href="./styles.css?v=mail3" />
+    <link rel="stylesheet" href="./styles.css?v=users4" />
     <style>
       .peer-status-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:0 10px;margin:12px 0 0!important;padding:12px!important;border:1px solid #2b2e39;border-radius:6px;background:#0d0f14}
       .peer-status-form label{margin:0 0 9px!important}.peer-status-form .dialog-note{grid-column:1/-1;margin:0}.peer-status-form .secondary-button{margin-bottom:9px}
@@ -14,8 +14,38 @@
       .vpn-user-state.recent{border-color:#28463b;background:#101914;color:#9be0bc}.vpn-user-state.previous{border-color:#473b2c;background:#17140f;color:#d9bd8f}.vpn-user-state.quiet{color:#858b99}
       .device-row-actions{display:flex;align-items:center;gap:9px;flex:0 0 auto}.device-row-actions .text-action{padding:3px 0}.qr-user-mark{color:#b58be0!important}.dialog-note+.dialog-note{margin-top:10px}
       @media(max-width:520px){.peer-status-form{grid-template-columns:1fr}.peer-status-form .secondary-button{justify-self:start;margin:0 0 9px}.peer-status-form .dialog-note{grid-column:auto}.device-row-actions{align-items:flex-end;flex-direction:column;gap:5px}}
+    .presence-bar{display:flex;align-items:center;gap:12px 24px;flex-wrap:wrap;font-size:14px;margin:12px 0 18px}.presence-bar strong,#page-users .vpn-user-state.recent{color:#51ebbb}.presence-bar label{cursor:pointer;display:flex;align-items:center;gap:8px}.presence-bar input{accent-color:#51ebbb;width:17px;height:17px}.presence-bar small{color:#a7b6ce;font-size:12px}#users-table tr[data-online="true"] td:first-child{box-shadow:inset 3px 0 #51ebbb}#users-table tr[hidden]{display:none}
     </style>
-  </head>
+  <style>.person-actions{display:flex;gap:4px;margin-top:12px}
+.person-action{border:0;background:none;color:#68daca;display:grid;justify-items:center;gap:3px;cursor:pointer;padding:2px;width:68px;line-height:1.2;font-family:inherit;font-size:11px;white-space:normal}
+.person-action[data-op=revoke]{color:#ffbc74}.person-action[data-op=delete],#person-dialog .person-ok{color:#ff7f94}
+.person-action svg{border-radius:50%;border:1px solid currentColor;width:30px;height:30px;box-sizing:border-box;padding:6px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.person-action:hover svg,.person-action:focus-visible svg{box-shadow:0 0 12px currentColor}
+.person-action:disabled{opacity:.42;cursor:default}
+#person-dialog{width:min(490px,94vw);padding:22px;overflow-wrap:anywhere;box-sizing:border-box}
+#person-dialog strong{display:block;color:#b9c9de;margin:10px 0}
+#person-dialog p{font-size:14px;line-height:1.55;margin:20px 0}
+#person-dialog [hidden]{display:none!important}
+.person-meters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;text-align:center;margin-top:24px;font-size:13px}
+.person-meter{display:flex;align-items:center;justify-content:center;flex-direction:column;border:1px solid #6f8093;border-radius:50%;aspect-ratio:1;margin-bottom:8px;font-size:clamp(11px,3vw,15px);background:#101827;color:#d9e3f2}
+.person-meter.is-online{color:#61e5b7;border-color:currentColor}
+.person-meters>div:nth-child(2) .person-meter{color:#63d8ff;border-color:currentColor}
+.person-meters>div:nth-child(3) .person-meter{color:#c6a9ff;border-color:currentColor}
+.person-meter b{font-size:clamp(15px,4vw,23px);font-variant-numeric:tabular-nums}</style><style>
+#users-table .person-actions{margin:0 0 6px;gap:2px;align-items:flex-start}
+.person-action[aria-expanded=true] svg{background:#12473f;box-shadow:0 0 10px #68daca40}
+.inline-stats:not(:empty){width:246px;margin-bottom:14px;white-space:normal;text-align:center}
+.inline-stats .person-meters{margin:0 0 6px;font-size:12px;gap:6px}
+.inline-stats .person-meter{font-size:12px;line-height:1.15;aspect-ratio:1;width:78px;margin:0 auto 5px}
+.inline-stats .person-meter b{font-size:15px}
+.inline-stats small{color:#aab8cf;font-size:12px}
+</style><style>
+#users-table .owned-profile{display:block;border-top:1px solid #334053;padding:9px 0 6px;margin-top:8px;min-width:208px}
+#users-table .owned-profile .person-actions{display:flex;margin:0 0 4px;align-items:flex-start}
+#users-table .owned-profile .person-action span{font-size:11px;white-space:normal;color:inherit}
+#users-table .owned-profile .phone-list{margin-top:0}
+#users-table td:first-child{vertical-align:top}
+</style></head>
   <body>
     <div class="app-shell">
       <aside class="sidebar" aria-label="Главная навигация">
@@ -82,13 +112,10 @@
           </section>
 
           <section class="page" id="page-users">
-            <div class="page-heading"><div><div class="eyebrow">УЧЁТНЫЕ ЗАПИСИ</div><h1>Пользователи<span class="heading-mark">.</span></h1><p>Почта, привязанные телефоны и активации QR. <span id="directory-status">Список обновляется автоматически.</span></p></div><div class="lock-label"><span>◈</span> Управление доступом</div></div>
-            <div class="toolbar"><div class="search-box"><span>⌕</span><input id="user-search" type="search" placeholder="Имя, почта, устройство или город" /></div><div class="filter-label">Всего <b id="users-total">0</b></div></div>
-            <article class="panel table-panel"><div class="table-scroll"><table><thead><tr><th>ПОЛЬЗОВАТЕЛЬ</th><th>ПОЧТА И АКТИВАЦИИ</th><th>ПОДПИСКА</th><th>ПРОФИЛИ</th><th>АККАУНТ</th><th>ПОДКЛЮЧЕНИЕ VPN</th><th>СОЗДАН</th></tr></thead><tbody id="users-table"></tbody></table><div class="empty-table" id="users-empty">Пользователей пока нет. Подключите backend для загрузки аккаунтов.</div></div></article>
-            <article id="unassigned-panel" class="panel table-panel" hidden>
-              <div class="panel-header"><div><div class="eyebrow">ЕЩЁ НЕ ПРИВЯЗАНЫ</div><h2>Профили без почты <span id="unassigned-count"></span></h2></div></div>
-              <div class="table-scroll"><table><thead><tr><th>ПРОФИЛЬ</th><th>СЕРВЕР</th><th>ВЫДАН</th><th>ВЛАДЕЛЕЦ</th></tr></thead><tbody id="unassigned-table"></tbody></table></div>
-            </article>
+            <div class="page-heading"><div><div class="eyebrow">УЧЁТНЫЕ ЗАПИСИ</div><h1>Пользователи<span class="heading-mark">.</span></h1><p>Почта, привязанные телефоны и активации QR. <span id="directory-status">Список обновляется автоматически.</span></p></div><button id="add-user" type="button" class="primary-button">+ Добавить пользователя</button></div>
+            <div class="toolbar"><div class="search-box"><span>⌕</span><input id="user-search" type="search" placeholder="Имя, почта, профиль, IP или сервер" /></div><div class="filter-label">Записей <b id="users-total">0</b> <span id="directory-counts"></span></div></div>
+            <div class="presence-bar"><strong id="online-total" aria-live="polite"></strong><label><input id="online-only" type="checkbox"> Только в сети</label><small>В сети — обмен ключами за последние 3 минуты. Обновление каждые 8 секунд.</small></div>
+            <article class="panel table-panel"><div class="table-scroll"><table><thead><tr><th>ПОЛЬЗОВАТЕЛЬ</th><th>ПОЧТА И ПРОФИЛИ</th><th>ПОДПИСКА</th><th>АКТИВНЫЕ</th><th>АККАУНТ</th><th>ПОДКЛЮЧЕНИЕ VPN</th><th>СОЗДАН</th></tr></thead><tbody id="users-table"></tbody></table><div class="empty-table" id="users-empty">Пользователей пока нет. Подключите backend для загрузки аккаунтов.</div></div></article>
             <p class="geo-credit">Активация отмечается при импорте нового QR в НЕОСЬ. Город по IP указан приблизительно, с включённым VPN может отображаться город сервера. Время указано для вашего часового пояса. <a href="https://db-ip.com/" target="_blank" rel="noopener noreferrer">IP Geolocation by DB-IP</a></p>
           </section>
 
@@ -116,9 +143,11 @@
     <dialog id="server-dialog" class="dialog">
       <form method="dialog" id="server-form">
         <div class="dialog-top"><div><div class="eyebrow">НОВЫЙ УЗЕЛ</div><h2>Добавить сервер</h2></div><button class="close-button" id="close-server-dialog" type="button" aria-label="Закрыть">×</button></div>
+        <label data-live-only hidden>Публичный IPv4 VPS<input name="host" inputmode="decimal" autocomplete="off" placeholder="IP-адрес из панели VPS-провайдера" /></label>
+        <label data-live-only hidden>Пароль SSH<input name="password" type="password" autocomplete="new-password" maxlength="200" placeholder="Пароль root от VPS" /></label>
+        <details id="server-options"><summary>Дополнительно · имя, страна, порты и протоколы</summary>
         <label>Имя сервера<input name="name" required maxlength="60" placeholder="NEOS · Frankfurt 01" /></label>
         <div class="form-row"><label>Страна<input name="country" required maxlength="40" placeholder="Германия" /></label><label>Код страны<input name="code" required maxlength="2" placeholder="DE" /></label></div>
-        <label data-live-only hidden>Публичный IPv4 VPS<input name="host" inputmode="decimal" autocomplete="off" placeholder="IP-адрес из панели VPS-провайдера" /></label>
         <div class="form-row" data-live-only hidden>
           <label>Установка VPN<select name="installMode"><option value="both">WireGuard + AmneziaWG 3.1</option><option value="wg">Только WireGuard</option></select></label>
           <label>UDP-порты<select name="portMode"><option value="auto">Автоматически</option><option value="manual">Вручную</option></select></label>
@@ -128,7 +157,8 @@
           <label id="awg-port-field">AmneziaWG<input name="awgPort" type="number" min="1" max="65535" value="5858" disabled /></label>
         </div>
         <label data-live-only hidden>SSH-порт<input name="sshPort" type="number" min="1" max="65535" value="22" /></label>
-        <div class="form-row" data-live-only hidden><label>SSH-пользователь<input name="username" autocomplete="username" value="root" /></label><label>SSH-пароль<input name="password" type="password" autocomplete="new-password" maxlength="200" /></label></div>
+        <label data-live-only hidden>SSH-пользователь<input name="username" autocomplete="username" value="root" /></label>
+        </details>
         <div class="ssh-probe" id="ssh-probe" data-live-only hidden>
           <button class="secondary-button" id="probe-ssh" type="button">Проверить SSH и получить отпечаток</button>
           <div class="ssh-probe-result" id="ssh-probe-result" role="status" aria-live="polite"></div>
@@ -136,7 +166,7 @@
         </div>
         <label data-demo-only>Адрес сервера<input name="endpoint" required placeholder="vpn.example.com:51820" /></label>
         <div class="form-row" data-demo-only><label>Загрузка, %<input name="load" type="number" min="0" max="100" value="0" required /></label><label>Пинг, мс<input name="ping" type="number" min="0" placeholder="—" /></label></div>
-        <label class="confirm-check install-confirm" id="install-confirm-wrap" data-live-only hidden><input name="installConfirmed" type="checkbox" /><span>Подтверждаю установку выбранных протоколов и включение переадресации IPv4. Для AmneziaWG будет установлен Docker, если он отсутствует.</span></label>
+        <label class="confirm-check install-confirm" id="install-confirm-wrap" data-live-only hidden><input name="installConfirmed" type="checkbox" /><span>Разрешаю установить ограниченный ключ управления НЕОСЬ, выбранные протоколы и включение переадресации IPv4. Для AmneziaWG будет установлен Docker, если он отсутствует.</span></label>
         <p role="status" aria-live="polite" class="dialog-note" id="server-dialog-note">В демо-режиме запись останется только в браузере и не настроит VPN-сервер.</p>
         <div class="draft-status" id="server-draft-status" hidden><span>Черновик восстановлен из этого браузера. Пароль SSH нужно ввести заново.</span><button class="text-action" id="clear-server-draft" type="button">Удалить черновик</button></div>
         <div class="dialog-actions"><button class="secondary-button" id="cancel-server" type="button">Отмена</button><button class="secondary-button" id="save-server-draft" type="button">Сохранить черновик</button><button class="primary-button" id="save-server" type="submit">Сохранить узел</button></div>
@@ -215,6 +245,16 @@
         <div class="dialog-actions"><button class="secondary-button" id="copy-profile" type="button">Копировать конфигурацию</button><button class="primary-button" id="download-profile" type="button">Скачать .conf</button></div>
       </div>
     </dialog>
+    <dialog id="new-user-dialog" class="dialog" aria-labelledby="new-user-title">
+      <form id="new-user-form">
+        <div class="dialog-top"><h2 id="new-user-title">Новый пользователь</h2><button class="close-button" type="button" aria-label="Закрыть" data-close-user>×</button></div>
+        <label>Имя<input name="ownerName" required maxlength="80" autocomplete="off" autofocus /></label>
+        <label>Электронная почта<input type="email" name="ownerEmail" required maxlength="254" autocomplete="off" /></label>
+        <p class="dialog-note">Пользователь появится в списке. VPN-профиль можно выдать позже.</p>
+        <p class="login-error" id="new-user-error" role="alert"></p>
+        <div class="dialog-actions"><button type="button" class="secondary-button" data-close-user>Отмена</button><button type="submit" class="primary-button">Добавить</button></div>
+      </form>
+    </dialog>
     <dialog id="send-user-dialog" class="dialog">
       <form id="send-user-form">
         <div class="dialog-top"><div><div class="eyebrow">НЕОСЬ · WIREGUARD</div><h2>Отправить на iPhone</h2></div><button class="close-button" type="button" aria-label="Закрыть" data-close-send>×</button></div>
@@ -223,7 +263,7 @@
         <label>Сервер<select name="serverId" required></select></label>
         <label>Название профиля<input name="profile" maxlength="60" required /></label>
         <label>SSH-пароль VPS<input name="password" type="password" autocomplete="new-password" maxlength="200" required /></label>
-        <p class="dialog-note">Почту вводит сам пользователь. Перед отправкой сверьте номер iPhone с разделом «Профили». Пароль нужен только для создания профиля.</p>
+        <p class="dialog-note">Почту вводит сам пользователь. Перед отправкой сверьте номер iPhone с разделом «Профили».</p>
         <p id="send-user-error" class="login-error" role="alert"></p>
         <div class="dialog-actions"><button type="button" class="secondary-button" data-close-send>Отмена</button><button type="submit" class="primary-button">Отправить</button></div>
       </form>
@@ -258,6 +298,10 @@
       </form>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script src="./app.js?v=mail3" defer></script>
+<dialog id="person-dialog" class="dialog" aria-labelledby="person-title">
+<h2 id="person-title"></h2><strong></strong>
+<p role="status"></p><div class="dialog-actions"><button type="button" class="secondary-button person-back" autofocus>Отмена</button><button type="button" class="secondary-button person-ok"></button></div>
+</dialog>
+    <script src="./app.js?v=compact14" defer></script>
   </body>
 </html>

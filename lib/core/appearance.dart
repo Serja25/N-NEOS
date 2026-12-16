@@ -10,6 +10,13 @@ const palettes = [
   ('Малахит', 'Malachite', Color(0xff00c796), Color(0xffbfff83)),
   ('Янтарь', 'Amber', Color(0xffff993e), Color(0xffffe39b)),
   ('Орхидея', 'Orchid', Color(0xffff64bd), Color(0xffb3a1ff)),
+  ('Аврора', 'Aurora', Color(0xff47efcc), Color(0xffa995ff)),
+  ('Затмение', 'Eclipse', Color(0xff8979ff), Color(0xffffb866)),
+  ('Сапфир', 'Sapphire', Color(0xff668bff), Color(0xffcedaff)),
+  ('Сакура', 'Sakura', Color(0xffff99cc), Color(0xffffdab7)),
+  ('Титан', 'Titanium', Color(0xff9faec5), Color(0xfff1f7ff)),
+  ('Пульсар', 'Pulsar', Color(0xffd0fa57), Color(0xff53eaff)),
+  ('Квазар', 'Quasar', Color(0xff6fdfff), Color(0xffff80e9)),
 ];
 String tr(String ru, String en) => english ? en : ru;
 Future<void> loadAppearance() async {

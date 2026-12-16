@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:neos/core/theme/app_theme.dart';
+
 import '../../data/vpn_service.dart';
 
 // MARK: - Scanline Painter (Digital Noise Background)
@@ -30,7 +32,7 @@ class ScanlinePainter extends CustomPainter {
     // Horizontal glitch lines
     for (int i = 0; i < 3; i++) {
       final y = (progress * size.height * 0.7 + i * size.height / 3) % size.height;
-      paint.color = const Color(0xFF00D4FF).withValues(alpha: 0.03);
+      paint.color = NeosTheme.sIceBlue.withValues(alpha: 0.03);
       paint.strokeWidth = 2;
       canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
     }
@@ -63,7 +65,7 @@ class ParticlePainter extends CustomPainter {
       final opacity = 0.05 + random.nextDouble() * 0.15;
 
       final paint = Paint()
-        ..color = (random.nextBool() ? const Color(0xFF00D4FF) : const Color(0xFFB033FF))
+        ..color = (random.nextBool() ? NeosTheme.sIceBlue : NeosTheme.sElectricPurple)
             .withValues(alpha: opacity)
         ..style = PaintingStyle.fill;
 
@@ -211,7 +213,7 @@ class HolographicMapPainter extends CustomPainter {
 
   void _drawWorldGrid(Canvas canvas, Size size, double cx, double cy, double radius) {
     final paint = Paint()
-      ..color = const Color(0xFF00D4FF).withValues(alpha: 0.08)
+      ..color = NeosTheme.sIceBlue.withValues(alpha: 0.08)
       ..strokeWidth = 0.5
       ..style = PaintingStyle.stroke;
 
@@ -233,7 +235,7 @@ class HolographicMapPainter extends CustomPainter {
 
     // Экватор
     final equatorPaint = Paint()
-      ..color = const Color(0xFF00D4FF).withValues(alpha: 0.2)
+      ..color = NeosTheme.sIceBlue.withValues(alpha: 0.2)
       ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke;
     canvas.drawCircle(Offset(cx, cy), radius * 0.5, equatorPaint);
@@ -241,7 +243,7 @@ class HolographicMapPainter extends CustomPainter {
 
   void _drawContinents(Canvas canvas, Size size, double cx, double cy, double radius) {
     final paint = Paint()
-      ..color = const Color(0xFF00D4FF).withValues(alpha: 0.12)
+      ..color = NeosTheme.sIceBlue.withValues(alpha: 0.12)
       ..style = PaintingStyle.fill;
 
     // Упрощённые контуры континентов (прямоугольники/эллипсы)
@@ -278,7 +280,7 @@ class HolographicMapPainter extends CustomPainter {
       // Цвет в зависимости от загрузки
       Color serverColor;
       if (loadPercent < 40) {
-        serverColor = const Color(0xFF00D4FF);
+        serverColor = NeosTheme.sIceBlue;
       } else if (loadPercent < 70) {
         serverColor = const Color(0xFFFFAA00);
       } else {
@@ -347,9 +349,9 @@ class HolographicMapPainter extends CustomPainter {
     final paint = Paint()
       ..shader = LinearGradient(
         colors: [
-          const Color(0xFF00D4FF).withValues(alpha: 0.6),
-          const Color(0xFFB033FF).withValues(alpha: 0.4),
-          const Color(0xFF00D4FF).withValues(alpha: 0.6),
+          NeosTheme.sIceBlue.withValues(alpha: 0.6),
+          NeosTheme.sElectricPurple.withValues(alpha: 0.4),
+          NeosTheme.sIceBlue.withValues(alpha: 0.6),
         ],
       ).createShader(Rect.fromPoints(Offset(reactorX, reactorY), Offset(serverX, serverY)))
       ..strokeWidth = 2.5
@@ -360,7 +362,7 @@ class HolographicMapPainter extends CustomPainter {
 
     // Пунктирная анимированная линия сверху
     final dashPaint = Paint()
-      ..color = const Color(0xFF00D4FF).withValues(alpha: 0.8)
+      ..color = NeosTheme.sIceBlue.withValues(alpha: 0.8)
       ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke;
 
@@ -413,7 +415,7 @@ class HolographicMapPainter extends CustomPainter {
       final y = serverY + (reactorY - serverY) * progress;
 
       final pulsePaint = Paint()
-        ..color = const Color(0xFF00D4FF).withValues(alpha: 0.7 * (1.0 - progress))
+        ..color = NeosTheme.sIceBlue.withValues(alpha: 0.7 * (1.0 - progress))
         ..style = PaintingStyle.fill;
 
       canvas.drawCircle(Offset(x, y), 3.0 * (1.0 - progress) + 1.5, pulsePaint);
@@ -422,7 +424,7 @@ class HolographicMapPainter extends CustomPainter {
 
   void _drawHUD(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0xFF00D4FF).withValues(alpha: 0.15)
+      ..color = NeosTheme.sIceBlue.withValues(alpha: 0.15)
       ..strokeWidth = 0.5
       ..style = PaintingStyle.stroke;
 
@@ -451,7 +453,7 @@ class HolographicMapPainter extends CustomPainter {
 
     // Координатная сетка в углу
     final gridPaint = Paint()
-      ..color = const Color(0xFF00D4FF).withValues(alpha: 0.08)
+      ..color = NeosTheme.sIceBlue.withValues(alpha: 0.08)
       ..strokeWidth = 0.3;
 
     for (int i = 0; i < 5; i++) {

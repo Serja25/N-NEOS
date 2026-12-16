@@ -4,6 +4,13 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: production
+      SITE_PROFILE_KEY: ${SITE_PROFILE_KEY:-}
+      SITE_VPN_HOST: ${SITE_VPN_HOST:-}
+      SITE_SMTP_HOST: ${SITE_SMTP_HOST:-}
+      SITE_SMTP_PORT: ${SITE_SMTP_PORT:-}
+      SITE_SMTP_USER: ${SITE_SMTP_USER:-}
+      SITE_SMTP_PASSWORD: ${SITE_SMTP_PASSWORD:-}
+      SITE_SMTP_FROM: ${SITE_SMTP_FROM:-}
       NEOS_ADMIN_EMAIL: ${NEOS_ADMIN_EMAIL:?Set NEOS_ADMIN_EMAIL in backend/.env}
       NEOS_ADMIN_PASSWORD: ${NEOS_ADMIN_PASSWORD:?Set NEOS_ADMIN_PASSWORD in backend/.env}
       NEOS_DB_PATH: /app/data/neos.sqlite
@@ -29,6 +36,7 @@ services:
       - "443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../public-site:/srv/site:ro
       - ../admin-web:/srv/admin:ro
       - caddy-data:/data
       - caddy-config:/config

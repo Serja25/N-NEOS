@@ -26,13 +26,13 @@ class NeosTheme {
   static const Color _graphite400 = Color(0xFF525252);
 
   // Accents
-  static const Color _electricPurple = Color(0xFFB84EFF);
-  static const Color _electricPurpleDim = Color(0xFF9D3AE8);
-  static const Color _electricPurpleGlow = Color(0xFFC970FF);
+  static Color get _electricPurple => palettes[palette].$3;
+  static Color get _electricPurpleDim => palette == 0 ? const Color(0xFF9D3AE8) : Color.lerp(_electricPurple, Colors.black, .24)!;
+  static Color get _electricPurpleGlow => palette == 0 ? const Color(0xFFC970FF) : Color.lerp(_electricPurple, Colors.white, .26)!;
 
-  static const Color _iceBlue = Color(0xFF00D4FF);
-  static const Color _iceBlueDim = Color(0xFF00A8CC);
-  static const Color _iceBlueGlow = Color(0xFF4DE4FF);
+  static Color get _iceBlue => palettes[palette].$4;
+  static Color get _iceBlueDim => palette == 0 ? const Color(0xFF00A8CC) : Color.lerp(_iceBlue, Colors.black, .24)!;
+  static Color get _iceBlueGlow => palette == 0 ? const Color(0xFF4DE4FF) : Color.lerp(_iceBlue, Colors.white, .26)!;
 
   static const Color _coldSilver = Color(0xFFE8E8E8);
   static const Color _coldSilverDim = Color(0xFFB8B8B8);
@@ -62,11 +62,11 @@ class NeosTheme {
   Color get graphite400 => _graphite400;
 
   Color get electricPurple =>
-      palette == 0 ? _electricPurple : palettes[palette].$3;
+      _electricPurple;
   Color get electricPurpleDim => _electricPurpleDim;
   Color get electricPurpleGlow => _electricPurpleGlow;
 
-  Color get iceBlue => palette == 0 ? _iceBlue : palettes[palette].$4;
+  Color get iceBlue => _iceBlue;
   Color get iceBlueDim => _iceBlueDim;
   Color get iceBlueGlow => _iceBlueGlow;
 
@@ -94,10 +94,10 @@ class NeosTheme {
   static Color get sGraphite500 => _graphite500;
   static Color get sGraphite400 => _graphite400;
   static Color get sElectricPurple =>
-      palette == 0 ? _electricPurple : palettes[palette].$3;
+      _electricPurple;
   static Color get sElectricPurpleDim => _electricPurpleDim;
   static Color get sElectricPurpleGlow => _electricPurpleGlow;
-  static Color get sIceBlue => palette == 0 ? _iceBlue : palettes[palette].$4;
+  static Color get sIceBlue => _iceBlue;
   static Color get sIceBlueDim => _iceBlueDim;
   static Color get sIceBlueGlow => _iceBlueGlow;
   static Color get sColdSilver => _coldSilver;
@@ -120,13 +120,13 @@ class NeosTheme {
     end: Alignment.bottomRight,
   );
 
-  static const LinearGradient _gradientPurple = LinearGradient(
+  static LinearGradient get _gradientPurple => LinearGradient(
     colors: [_electricPurple, _electricPurpleDim],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
 
-  static const LinearGradient _gradientBlue = LinearGradient(
+  static LinearGradient get _gradientBlue => LinearGradient(
     colors: [_iceBlue, _iceBlueDim],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
@@ -144,7 +144,7 @@ class NeosTheme {
     end: Alignment.bottomCenter,
   );
 
-  static const SweepGradient _gradientOrbit = SweepGradient(
+  static SweepGradient get _gradientOrbit => SweepGradient(
     colors: [
       Colors.transparent,
       _electricPurple,
@@ -174,14 +174,14 @@ class NeosTheme {
   // SHADOWS / GLOWS
   // ═══════════════════════════════════════════════════════
 
-  static const List<BoxShadow> _glowPurple = [
-    BoxShadow(color: Color(0x4CB84EFF), blurRadius: 40, spreadRadius: 0),
-    BoxShadow(color: Color(0x26B84EFF), blurRadius: 80, spreadRadius: 0),
+  static List<BoxShadow> get _glowPurple => [
+    BoxShadow(color: _electricPurple.withValues(alpha: .3), blurRadius: 40, spreadRadius: 0),
+    BoxShadow(color: _electricPurple.withValues(alpha: .15), blurRadius: 80, spreadRadius: 0),
   ];
 
-  static const List<BoxShadow> _glowBlue = [
-    BoxShadow(color: Color(0x4C00D4FF), blurRadius: 40, spreadRadius: 0),
-    BoxShadow(color: Color(0x2600D4FF), blurRadius: 80, spreadRadius: 0),
+  static List<BoxShadow> get _glowBlue => [
+    BoxShadow(color: _iceBlue.withValues(alpha: .3), blurRadius: 40, spreadRadius: 0),
+    BoxShadow(color: _iceBlue.withValues(alpha: .15), blurRadius: 80, spreadRadius: 0),
   ];
 
   static const List<BoxShadow> _glowRed = [
@@ -421,7 +421,7 @@ class NeosTheme {
     const Color textPrimary = _whitePure;
     const Color textSecondary = _coldSilverDim;
     const Color textMuted = _coldSilverMuted;
-    const Color textOnAccent = _whitePure;
+    final textOnAccent = _electricPurple.computeLuminance() > 0.18 ? _voidBlack : _whitePure;
     const Color surface = _graphite900;
     const Color surfaceVariant = _graphite800;
     const Color outline = Color(0x1AFFFFFF);
@@ -430,9 +430,9 @@ class NeosTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
-      colorScheme: const ColorScheme.dark(
+      colorScheme: ColorScheme.dark(
         primary: _electricPurple,
-        onPrimary: _whitePure,
+        onPrimary: textOnAccent,
         primaryContainer: _electricPurpleDim,
         onPrimaryContainer: _whitePure,
         secondary: _iceBlue,
@@ -518,7 +518,7 @@ class NeosTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: _electricPurple,
-          side: const BorderSide(color: _electricPurple, width: 1.5),
+          side: BorderSide(color: _electricPurple, width: 1.5),
           padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(_radiusLg),
@@ -561,7 +561,7 @@ class NeosTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(_radiusLg),
-          borderSide: const BorderSide(color: _electricPurple, width: 2),
+          borderSide: BorderSide(color: _electricPurple, width: 2),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(_radiusLg),
@@ -595,7 +595,7 @@ class NeosTheme {
         space: 1,
       ),
 
-      bottomNavigationBarTheme: const BottomNavigationBarThemeData(
+      bottomNavigationBarTheme: BottomNavigationBarThemeData(
         backgroundColor: _graphite900,
         selectedItemColor: _iceBlue,
         unselectedItemColor: _coldSilverMuted,
@@ -634,7 +634,7 @@ class NeosTheme {
         }),
         iconTheme: WidgetStateProperty.resolveWith<IconThemeData>((states) {
           if (states.contains(WidgetState.selected)) {
-            return const IconThemeData(color: _iceBlue, size: 24);
+            return IconThemeData(color: _iceBlue, size: 24);
           }
           return const IconThemeData(color: _coldSilverMuted, size: 24);
         }),
@@ -717,7 +717,7 @@ class NeosTheme {
         elevation: 8,
       ),
 
-      progressIndicatorTheme: const ProgressIndicatorThemeData(
+      progressIndicatorTheme: ProgressIndicatorThemeData(
         color: _electricPurple,
         linearTrackColor: _graphite800,
         circularTrackColor: _graphite800,
@@ -783,7 +783,7 @@ class NeosTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      colorScheme: const ColorScheme.light(
+      colorScheme: ColorScheme.light(
         primary: _electricPurple,
         onPrimary: _whitePure,
         secondary: _iceBlue,

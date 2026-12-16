@@ -1,3 +1,4 @@
+import 'package:neos/core/theme/portal_themes.dart';
 import 'package:neos/core/appearance.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -856,28 +857,10 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                   onSelectionChanged: (v) => changeAppearance(en: v.first),
                 ),
                 const SizedBox(height: 24),
-                Text(
-                  tr('Цвет портала и интерфейса', 'Portal and interface color'),
-                ),
-                for (final (i, c) in palettes.indexed)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(colors: [c.$3, c.$4]),
-                      ),
-                    ),
-                    title: Text(tr(c.$1, c.$2)),
-                    selected: palette == i,
-                    selectedColor: c.$4,
-                    trailing: palette == i
-                        ? Icon(Icons.check, color: c.$4)
-                        : null,
-                    onTap: () => changeAppearance(color: i),
-                  ),
+                Text(tr('Тема оформления', 'Appearance theme')),
+                const SizedBox(height: 12),
+                PortalThemes(key: ValueKey(rev)),
+                const SizedBox(height: 16),
                 const Divider(),
                 TextButton.icon(
                   onPressed: () {

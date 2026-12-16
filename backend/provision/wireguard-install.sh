@@ -58,7 +58,7 @@ WG_PORT=$(choose "$WG_PORT" "$AWG_PORT")
 if (( AWG_PORT )); then AWG_PORT=$(choose "$AWG_PORT" "$WG_PORT"); fi
 
 export DEBIAN_FRONTEND=noninteractive
-packages=(wireguard-tools iptables)
+packages=(wireguard-tools iptables python3-minimal python3)
 if (( AWG_PORT )) && ! command -v docker >/dev/null; then packages+=(docker.io); fi
 umask 022
 apt-get -o DPkg::Lock::Timeout=90 update -qq >/dev/null
@@ -69,12 +69,23 @@ if (( AWG_PORT )); then
 fi
 umask 077
 install -d -m 0700 /etc/wireguard
+ctl=/usr/local/lib/neos-control
+ctlid=__CONTROL_ID__
+authorized=/root/.ssh/authorized_keys
+ready=/run/neos-$ctlid.ready
+[[ ! -e "$ctl" && ! -L "$ctl" && ! -L /root/.ssh && ! -L "$authorized" ]] || fail 'Проверьте каталог управления и SSH.'
+created_ctl=0
 created_wg=0
 created_awg=0
 cid=''
 forward=$(cat /proc/sys/net/ipv4/ip_forward)
 rollback(){
  set +e
+ if (( created_ctl )); then
+   if [[ -f "$authorized" ]]; then sed -i "/ neos-$ctlid$/d" "$authorized"; fi
+   rm -f "$ready" "$ctl/issue.py" "$ctl/awg.sh"
+   rmdir "$ctl"
+ fi
  if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null; fi
  if (( created_awg )); then rm -f "$awgdir/awg0.conf" "$awgdir/start.sh"; rmdir "$awgdir"; fi
  if (( created_wg )); then
@@ -150,6 +161,30 @@ echo net.ipv4.ip_forward=1 > "$sysfile"
 sysctl -w net.ipv4.ip_forward=1 >/dev/null
 systemctl enable --now wg-quick@neos0
 [[ $(wg show neos0 listen-port) == "$WG_PORT" && $(wg show neos0 public-key) == "$pub" ]] || fail 'Запуск WireGuard не подтверждён.'
+install -d -m 700 /root/.ssh
+mkdir -p /usr/local/lib
+mkdir -m 700 "$ctl"
+created_ctl=1
+cat > "$ctl/issue.py" <<'PYTHON_END'
+__CONTROL_PY__
+PYTHON_END
+cat > "$ctl/awg.sh" <<'AWG_END'
+__CONTROL_AWG__
+AWG_END
+/usr/bin/python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$ctl/issue.py"
+if (( AWG_PORT )); then
+  printf '{"op":"info","server":"%s"}\n' "$pub" | /usr/bin/python3 -I "$ctl/issue.py" | grep '"result": "SERVER' >/dev/null || fail 'Нет ответа от службы AmneziaWG.'
+fi
+touch "$authorized"
+chmod 600 "$authorized"
+printf '\nrestrict,command="/usr/bin/python3 -I /usr/local/lib/neos-control/issue.py" %s neos-%s\n' '__CONTROL_PUBLIC__' "$ctlid" >> "$authorized"
+printf 'NEOS_CONTROL:%s\n' "$pub"
+for i in {1..25}; do
+  [[ -f "$ready" ]] && break
+  sleep 1
+done
+[[ -f "$ready" ]] || fail 'Не удалось подтвердить ограниченный ключ управления. Проверьте вход root по SSH-ключу.'
+rm -f "$ready"
 result=$(printf '{"interface":"neos0","publicKey":"%s","port":%s,"awgPort":%s,"address":"10.77.0.1/24"}' "$pub" "$WG_PORT" "$AWG_PORT" | base64 -w0)
 printf 'NEOS_RESULT:%s\n' "$result"
 ) </dev/null

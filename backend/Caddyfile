@@ -17,6 +17,11 @@
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self'; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 	}
+	redir /vpn /vpn/ 308
+	handle_path /vpn/* {
+		root * /srv/site
+		file_server
+	}
 	handle /api/* {
 		reverse_proxy api:3000
 	}

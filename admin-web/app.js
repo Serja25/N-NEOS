@@ -1,3 +1,4 @@
+const inlineChecks=new Map();
 const STORE_KEY = 'neos.admin.preview.v1';
 const API_ORIGIN_KEY = 'neos.admin.api-origin.v1';
 const SERVER_DRAFT_KEY = 'neos.admin.server-draft.v1';
@@ -133,6 +134,8 @@ function updateServerFormMode() {
     if (element.id !== 'fingerprint-confirm-wrap') element.hidden = !liveMode;
   });
   formElement.querySelectorAll('[data-demo-only]').forEach((element) => { element.hidden = liveMode; });
+  for(const field of ['name','country','code'])formElement.elements[field].required=!liveMode;
+  document.querySelector('#server-options').open=!liveMode;
   formElement.elements.endpoint.required = !liveMode;
   formElement.elements.load.required = !liveMode;
   formElement.elements.host.required = liveMode;
@@ -163,7 +166,7 @@ function updateVpnOptions() {
   document.querySelector('#server-dialog-note').textContent =
     'Для чистого VPS с Ubuntu 22.04/24.04 или Debian 12/13. ' + ports +
     (dual ? ' Требуется TUN. На серверах с контейнерами установка остановится.' : '') +
-    ' SSH-пароль в базе не хранится.';
+    ' По умолчанию root, SSH 22. Пароль используется один раз. Для дальнейшей работы будет установлен отдельный ключ с доступом только к управлению VPN.';
 }
 
 function updateProvisionButton() {
@@ -186,16 +189,17 @@ async function loadLiveData() {
     apiRequest('/admin/wireguard/status'),
   ]);
   if (!session || session !== apiToken) return;
-  const {users,unassigned} = normalizeDirectory(directory);
+  const {users,unassigned,checkedAt,unknown} = normalizeDirectory(directory);
   liveOverview = overview;
   wireguardStatus = wg;
-  state = { servers, users, unassigned, plans, activity };
+  state = { servers, users, unassigned, plans, activity, checkedAt, unknown };
   liveMode = true;
   updateEnvironment();
   render();
 }
 
 function returnToPreview() {
+  inlineChecks.clear();
   if (sendDialog.open) sendDialog.close();
   apiToken = null;
   liveMode = false;
@@ -258,11 +262,36 @@ function userDetails(user) {
   return `${devices ? '<div class="phone-list">'+devices+'</div>' : ''}${send}${history ? `<details class="qr-history" data-history="${escapeHtml(user.id)}"><summary>Активации QR · ${scans.length}</summary>${history}</details>` : ''}`;
 }
 
-function unassignedRow(peer) {
-  const kind = peer.device_type === 'router' ? 'Роутер' : peer.source === 'qr' ? 'QR' : 'Профиль';
+function presenceLabel(peer) {
+  const online=peer.connection_state==='recent';
+  const label=online?'● В сети':peer.connection_state==='unknown'?'Нет данных':peer.connection_state==='never'?'Ещё не подключался':'Не в сети';
+  return peer.status==='active' ? `<span class="vpn-user-state ${online?'recent':'quiet'}">${label}</span>` : '';
+}
+function profileInfo(peer) {
+  const kind = peer.device_type === 'router' ? 'Роутер' : peer.source === 'qr' ? 'QR' : peer.source === 'iphone' ? 'iPhone' : 'Профиль';
   const protocol = peer.protocol === 'awg' ? 'AmneziaWG' : 'WireGuard';
-  const status = peer.can_claim ? 'Ожидает активации в НЕОСЬ' : 'Владелец не указан';
-  return `<tr><td>${escapeHtml(peer.name)}<small class="server-id">${kind} · ${protocol}</small></td><td>${escapeHtml(peer.server_name)}</td><td>${escapeHtml(new Date(peer.created_at).toLocaleDateString('ru-RU'))}</td><td><span class="table-muted">${status}</span><br><button class="text-action" type="button" data-unassigned="${escapeHtml(peer.id)}">Назначить владельца</button></td></tr>`;
+  const status = peer.status === 'revoked' ? 'Отозван' : peer.status === 'pending' ? 'Создаётся' : 'Активен';
+  return `<div class="phone-list"><strong>${escapeHtml(peer.name)} · ${status}</strong><span>${kind} · ${protocol} · ${escapeHtml(peer.server_name || '—')}</span><span>${escapeHtml(peer.address || '—')}</span>${presenceLabel(peer)}</div>`;
+}
+
+function standalone(peer,ownerId=null){
+  return {id:ownerId?'owned:'+ownerId+':'+peer.id:'peer:'+peer.id,ownerId,peerId:peer.id,name:peer.name,email:peer.server_name||'Без владельца',profiles:[peer]};
+}
+function personById(id){
+  if(id.startsWith('owned:')){
+    const [,ownerId,peerId]=id.split(':');
+    const peer=state.users.find(u=>u.id===ownerId)?.profiles?.find(p=>p.id===peerId);
+    return peer?standalone(peer,ownerId):null;
+  }
+  const peer=(state.unassigned||[]).find(p=>'peer:'+p.id===id);
+  return peer?standalone(peer):state.users.find(u=>u.id===id);
+}
+function unassignedRow(peer) {
+  const active = peer.status === 'active';
+  const action = active ? `<button class="text-action" type="button" data-unassigned="${escapeHtml(peer.id)}">Назначить владельца</button>` : '';
+  const status = active && peer.can_claim ? 'Ожидает активации QR' : 'Без почты';
+  const seen = peer.last_handshake_at ? new Date(peer.last_handshake_at).toLocaleString('ru-RU') : 'Нет данных';
+  return `<tr data-online="${peer.connection_state==='recent'}"><td>${personControls(standalone(peer))}<strong>${escapeHtml(peer.name)}</strong><small class="server-id">${status}</small>${action}</td><td>${profileInfo(peer)}</td><td>—</td><td>${active ? 1 : 0}</td><td>Без владельца</td><td>${escapeHtml(seen)}</td><td>${escapeHtml(new Date(peer.created_at).toLocaleDateString('ru-RU'))}</td></tr>`;
 }
 
 function userRow(user) {
@@ -270,8 +299,8 @@ function userRow(user) {
   const created = user.created || (user.created_at ? new Date(user.created_at).toLocaleDateString('ru-RU') : '—');
   const qrProfiles = Number(user.qr_profiles) || 0;
   const connectionLabels = {
-    recent: 'Недавняя активность',
-    previous: 'Подключался раньше',
+    recent: '● В сети',
+    previous: 'Не в сети',
     never: 'Ещё не подключался',
     no_device: 'Нет активного профиля',
     unknown: 'Нет данных',
@@ -281,7 +310,7 @@ function userRow(user) {
     : '';
   const connectionState = user.connection_state || 'no_device';
   const connectionClass = connectionState === 'recent' ? 'recent' : connectionState === 'previous' ? 'previous' : 'quiet';
-  return `<tr><td><span class="user-name"><span class="user-avatar">${escapeHtml(initials)}</span>${escapeHtml(user.name)}</span></td><td class="table-muted">${escapeHtml(user.email)}${userDetails(user)}${qrProfiles ? `<small class="server-id qr-user-mark">QR-профилей: ${qrProfiles}</small>` : ''}</td><td>${escapeHtml(user.plan)}</td><td class="table-muted">${escapeHtml(user.active_devices ?? user.devices)}</td><td>${user.state === 'pending' && user.phones?.length ? '<span class="state-pill">Телефон привязан</span>' : statusPill(user.state)}</td><td><span class="vpn-user-state ${connectionClass}">${escapeHtml(connectionLabels[connectionState] || connectionLabels.unknown)}</span>${lastActivity ? `<small class="server-id">Последний handshake: ${escapeHtml(lastActivity)}</small>` : ''}</td><td class="table-muted">${escapeHtml(created)}</td></tr>`;
+  return `<tr data-online="${connectionState==='recent'}"><td>${personControls(user)}<span class="user-name"><span class="user-avatar">${escapeHtml(initials)}</span>${escapeHtml(user.name)}</span></td><td class="table-muted">${escapeHtml(user.email)}${userDetails(user)}${(user.profiles || []).map(peer=>`<div class="owned-profile">${personControls(standalone(peer,user.id))}${profileInfo(peer)}</div>`).join('')}${qrProfiles ? `<small class="server-id qr-user-mark">QR-профилей: ${qrProfiles}</small>` : ''}</td><td>${escapeHtml(user.plan)}</td><td class="table-muted">${escapeHtml(user.active_devices ?? user.devices)}</td><td>${user.state === 'pending' && user.phones?.length ? '<span class="state-pill">Телефон привязан</span>' : statusPill(user.state)}</td><td><span class="vpn-user-state ${connectionClass}">${escapeHtml(connectionLabels[connectionState] || connectionLabels.unknown)}</span>${lastActivity ? `<small class="server-id">Обмен ключами · ${escapeHtml(lastActivity)}</small>` : ''}</td><td class="table-muted">${escapeHtml(created)}</td></tr>`;
 }
 
 function render() {
@@ -318,13 +347,21 @@ function render() {
   document.querySelector('#servers-table').innerHTML = rows;
   document.querySelector('#servers-empty').classList.toggle('visible', state.servers.length === 0);
   const expanded = new Set(Array.from(document.querySelectorAll('.qr-history[open]'), item => item.dataset.history));
-  document.querySelector('#users-table').innerHTML = state.users.map(userRow).join('');
-  for (const item of document.querySelectorAll('.qr-history')) item.open = expanded.has(item.dataset.history);
   const waiting = liveMode ? state.unassigned || [] : [];
-  document.querySelector('#unassigned-panel').hidden = !waiting.length;
-  document.querySelector('#unassigned-count').textContent = waiting.length;
-  document.querySelector('#unassigned-table').innerHTML = waiting.map(unassignedRow).join('');
-  document.querySelector('#users-empty').classList.toggle('visible', state.users.length === 0);
+  const total = state.users.length + waiting.length;
+  const onlineUsers=state.users.filter(u=>u.connection_state==='recent').length;
+  const onlineOther=waiting.filter(p=>p.connection_state==='recent').length;
+  document.querySelector('#online-total').textContent=liveMode ? 'В сети · '+ onlineUsers +' из '+state.users.length+' аккаунтов' + (onlineOther?' · без владельца '+onlineOther:'') : 'Предпросмотр';
+  showChecked(state);
+  document.querySelector('#users-total').textContent = total;
+  document.querySelector('#nav-user-count').textContent = total;
+  document.querySelector('#metric-users').textContent = total;
+  const counts = 'Аккаунтов ' + state.users.length + ' · Без владельца ' + waiting.length;
+  document.querySelector('#directory-counts').textContent = counts;
+  if (liveMode) document.querySelector('#metric-user-note').textContent = counts;
+  document.querySelector('#users-table').innerHTML = state.users.map(userRow).join('') + waiting.map(unassignedRow).join('');
+  for (const item of document.querySelectorAll('.qr-history')) item.open = expanded.has(item.dataset.history);
+  document.querySelector('#users-empty').classList.toggle('visible', total === 0);
   document.querySelector('#users-empty').textContent = liveMode
     ? 'После ввода почты в НЕОСЬ пользователь появится здесь. Можно также указать владельца при выдаче профиля.'
     : 'В демо-режиме показаны примеры. Для реального списка подключите API и зарегистрируйте аккаунт в НЕОСЬ.';
@@ -347,8 +384,9 @@ function applySearch() {
     row.hidden = serverTerm && !row.textContent.toLowerCase().includes(serverTerm);
   });
   const userTerm = (document.querySelector('#user-search')?.value || '').trim().toLowerCase();
-  document.querySelectorAll('#users-table tr, #unassigned-table tr').forEach((row) => {
-    row.hidden = userTerm && !row.textContent.toLowerCase().includes(userTerm);
+  document.querySelectorAll('#users-table tr').forEach((row) => {
+    row.hidden = (document.querySelector('#online-only').checked && row.dataset.online !== 'true') ||
+      !row.textContent.toLowerCase().includes(userTerm);
   });
 }
 
@@ -365,6 +403,12 @@ function normalizeDirectory(data) {
   return Array.isArray(data) ? {users:data,unassigned:[]} : data;
 }
 
+function showChecked(data) {
+  document.querySelector('#directory-status').textContent = data.checkedAt ?
+    'Проверено в '+new Date(data.checkedAt).toLocaleTimeString('ru-RU')+(data.unknown?' · без данных по профилям: '+data.unknown:'') :
+    'Статус VPN не проверен.';
+}
+document.querySelector('#online-only').addEventListener('change',applySearch);
 let loadingPeople = false;
 async function refreshPeople() {
   if (!liveMode || loadingPeople || document.hidden || document.querySelector('dialog[open]') ||
@@ -379,8 +423,18 @@ async function refreshPeople() {
       Object.assign(state,data);
       render();
     }
-    document.querySelector('#directory-status').textContent = 'Список обновляется автоматически.';
+    state.checkedAt=data.checkedAt;
+    state.unknown=data.unknown;
+    showChecked(data);
   } catch {
+    if(session!==apiToken || state!==snapshot || !liveMode) return;
+    for(const entry of [...state.users,...(state.unassigned||[])]) {
+      if(entry.connection_state==='recent') entry.connection_state='unknown';
+      for(const profile of entry.profiles||[]) if(profile.status==='active') profile.connection_state='unknown';
+    }
+    state.checkedAt=null;
+    render();
+    document.querySelector('#online-total').textContent='Статус недоступен';
     document.querySelector('#directory-status').textContent = 'Обновление не удалось. Повторяем подключение…';
   } finally {
     loadingPeople = false;
@@ -389,6 +443,48 @@ async function refreshPeople() {
 setInterval(refreshPeople, 8000);
 document.addEventListener('visibilitychange', refreshPeople);
 
+const newUserDialog = document.querySelector('#new-user-dialog');
+const newUserForm = document.querySelector('#new-user-form');
+const userError = document.querySelector('#new-user-error');
+document.querySelector('#add-user').onclick = () => {
+  if (!liveMode) return document.querySelector('#admin-login-dialog').showModal();
+  newUserForm.reset();
+  userError.textContent = '';
+  newUserDialog.showModal();
+};
+for (const close of newUserDialog.querySelectorAll('[data-close-user]')) {
+  close.onclick = () => newUserDialog.close();
+}
+newUserDialog.addEventListener('close', () => newUserForm.reset());
+newUserForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = newUserForm.querySelector('[type=submit]');
+  if (!liveMode || submit.disabled || !newUserForm.reportValidity()) return;
+  submit.disabled = true;
+  userError.textContent = '';
+  try {
+    await apiRequest('/admin/users', {method:'POST',body:{
+      ownerName:newUserForm.elements.ownerName.value.trim(),
+      ownerEmail:newUserForm.elements.ownerEmail.value.trim()
+    }});
+    newUserDialog.close();
+    document.querySelector('#user-search').value = '';
+    showToast('Пользователь добавлен');
+    await loadLiveData().catch(() => showToast('Пользователь сохранён. Обновите список.'));
+  } catch (error) {
+    userError.textContent = error.message;
+  } finally { submit.disabled = false; }
+});
+
+function issuePassword(form,server) {
+  const field = form.elements.password;
+  const automatic = server?.automaticIssue === true;
+  field.value = '';
+  field.disabled = automatic;
+  field.required = !automatic;
+  field.closest('label').hidden = automatic;
+  field.closest('label').style.display = automatic ? 'none' : '';
+}
 const sendDialog = document.querySelector('#send-user-dialog');
 const sendForm = document.querySelector('#send-user-form');
 const sendError = document.querySelector('#send-user-error');
@@ -411,6 +507,8 @@ document.querySelector('#users-table').addEventListener('click', event => {
   setChoices(sendForm.elements.phoneId, user.phones, 'Выберите iPhone', phoneLabel);
   setChoices(sendForm.elements.serverId, servers, 'Выберите сервер', item => item.name);
   sendForm.elements.profile.value = ('НЕОСЬ · ' + user.name).slice(0,60);
+  sendForm.elements.serverId.onchange = () => issuePassword(sendForm, servers.find(s=>s.id===sendForm.elements.serverId.value));
+  sendForm.elements.serverId.onchange();
   sendDialog.showModal();
 });
 for (const button of sendDialog.querySelectorAll('[data-close-send]')) {
@@ -430,7 +528,7 @@ sendForm.addEventListener('submit',async event => {
   if (!liveMode || sendButton.disabled || !sendForm.reportValidity()) return;
   const fields = sendForm.elements;
   const path = '/admin/servers/' + encodeURIComponent(fields.serverId.value) + '/peers';
-  const body = {deviceType:'iphone', phoneId:fields.phoneId.value, name:fields.profile.value.trim(), password:fields.password.value};
+  const body = {deviceType:'iphone', phoneId:fields.phoneId.value, name:fields.profile.value.trim(), password:fields.password.disabled?undefined:fields.password.value};
   fields.password.value = '';
   sendButton.disabled = true;
   sendButton.textContent = 'Отправляем…';
@@ -448,7 +546,7 @@ sendForm.addEventListener('submit',async event => {
     sendButton.textContent = 'Отправить';
   }
 });
-document.querySelector('#unassigned-table').addEventListener('click', event => {
+document.querySelector('#users-table').addEventListener('click', event => {
   const button = event.target.closest('[data-unassigned]');
   if (!button || !liveMode) return;
   const peer = state.unassigned?.find(row => row.id === button.dataset.unassigned);
@@ -544,6 +642,7 @@ document.querySelector('#add-server').addEventListener('click', () => {
     for (const field of ['name', 'country', 'code', 'endpoint', 'load', 'ping', 'host', 'sshPort', 'wgPort', 'username', 'installMode', 'portMode', 'awgPort']) {
       if (draft[field] !== undefined && formElement.elements[field]) formElement.elements[field].value = draft[field];
     }
+    document.querySelector('#server-options').open=true;
     document.querySelector('#server-draft-status').hidden = false;
   } else {
     document.querySelector('#server-draft-status').hidden = true;
@@ -637,9 +736,9 @@ document.querySelector('#server-form').addEventListener('submit', async (event) 
       installMode: form.get('installMode'),
       portMode: form.get('portMode'),
       awgPort: Number(form.get('awgPort')) || 5858,
-      name: String(form.get('name')).trim(),
-      country: String(form.get('country')).trim(),
-      code: String(form.get('code')).trim().toUpperCase(),
+      name: String(form.get('name')).trim() || 'НЕОСЬ · '+String(form.get('host')).trim(),
+      country: String(form.get('country')).trim() || 'Не указана',
+      code: String(form.get('code')).trim().toUpperCase() || 'XX',
       host: String(form.get('host')).trim(),
       sshPort: Number(form.get('sshPort')) || 22,
       wgPort: Number(form.get('wgPort')) || 28761,
@@ -715,6 +814,7 @@ document.querySelector('#servers-table').addEventListener('click', async (event)
     document.querySelector('#device-form').reset();
     updateDeviceTypeCopy();
     document.querySelector('#peer-status-form').reset();
+  issuePassword(document.querySelector('#peer-status-form'),activeDeviceServer);
     document.querySelector('#device-manager-view').hidden = false;
     document.querySelector('#device-profile-view').hidden = true;
     const deviceDialog = document.querySelector('#device-manager-dialog');
@@ -829,6 +929,7 @@ document.querySelector('#phone-remove').onclick = async () => {
 function updateDeviceTypeCopy() {
   const form = document.querySelector('#device-form');
   const isRouter = form.elements.deviceType.value === 'router';
+  issuePassword(form,activeDeviceServer);
   const air = form.elements.deviceType.value === 'iphone';
   document.querySelector('#phone-target').hidden = !air;
   phoneSelect.disabled = !air;
@@ -842,7 +943,7 @@ function updateDeviceTypeCopy() {
   subnetField.querySelector('input').required = isRouter;
   subnetField.querySelector('input').disabled = !isRouter;
   if (air) {
-    document.querySelector('#device-type-note').textContent = 'Профиль WireGuard появится при открытии НЕОСЬ. Закрытый ключ остаётся на телефоне. SSH-пароль нужен для создания профиля на VPS.';
+    document.querySelector('#device-type-note').textContent = 'Профиль WireGuard появится при открытии НЕОСЬ. Закрытый ключ остаётся на телефоне.';
     refreshPhones();
     return;
   }
@@ -894,7 +995,7 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
     routerLanSubnet: form.elements.routerLanSubnet.value.trim(),
     ownerName: form.elements.ownerName.value.trim(),
     ownerEmail: form.elements.ownerEmail.value.trim(),
-    password: form.elements.password.value,
+    password: form.elements.password.disabled?undefined:form.elements.password.value,
   };
   if (body.deviceType === 'mobile' && Boolean(body.ownerName) !== Boolean(body.ownerEmail)) {
     body.password = '';
@@ -947,7 +1048,7 @@ document.querySelector('#peer-status-form').addEventListener('submit', async (ev
   if (!activeDeviceServer) return;
   const form = event.currentTarget;
   const button = form.querySelector('[type="submit"]');
-  const body = { password: form.elements.password.value };
+  const body = form.elements.password.disabled ? {} : { password: form.elements.password.value };
   button.disabled = true;
   try {
     const peers = await apiRequest(`/admin/servers/${encodeURIComponent(activeDeviceServer.id)}/peers/status`, { method: 'POST', body });
@@ -979,6 +1080,7 @@ document.querySelector('#device-list').addEventListener('click', (event) => {
   const row = button.closest('.device-row');
   document.querySelector('#revoke-device-name').textContent = `Устройство «${row?.querySelector('strong')?.textContent || 'без названия'}» будет отключено.`;
   document.querySelector('#revoke-device-form').reset();
+  issuePassword(document.querySelector('#revoke-device-form'),activeDeviceServer);
   document.querySelector('#revoke-device-dialog').showModal();
 });
 
@@ -1009,7 +1111,7 @@ document.querySelector('#revoke-device-form').addEventListener('submit', async (
   if (!revokingPeer) return;
   const form = event.currentTarget;
   const button = form.querySelector('[type="submit"]');
-  const body = { password: form.elements.password.value };
+  const body = form.elements.password.disabled ? {} : { password: form.elements.password.value };
   button.disabled = true;
   try {
     await apiRequest(`/admin/servers/${encodeURIComponent(revokingPeer.serverId)}/peers/${encodeURIComponent(revokingPeer.id)}`, { method: 'DELETE', body });
@@ -1178,3 +1280,118 @@ render();
 if (apiOrigin && location.protocol !== 'file:' && apiOrigin === location.origin) {
   document.querySelector('#admin-login-dialog').showModal();
 }
+
+function personControls(user) {
+  if(!liveMode)return '';
+  const active=user.profiles?.some(p=>p.status==='active');
+  return '<div class="person-actions">'+[
+    ['revoke','Отозвать','M5 5l14 14 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0'],
+    ['delete','Удалить','M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7'],
+    ['check','Проверить соединение','M2 12h5l3-8 4 16 3-8h5']
+  ].map(([op,title,path])=>'<button type="button" class="person-action" data-op="'+op+'" '+(op==='check'?'aria-expanded="'+inlineChecks.has(user.id)+'"':'')+' data-person="'+escapeHtml(user.id)+'" title="'+title+'" aria-label="'+title+' · '+escapeHtml(user.name)+'" '+(op==='revoke'&&!active?'disabled':'')+'><svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg><span>'+title+'</span></button>').join('')+'</div><div class="inline-stats" aria-live="polite">'+inlineStats(user.id)+'</div>';
+}
+function currentRates(rows,previous){
+  let down=0,up=0;
+  if(!rows.length)return null;
+  for(const row of rows){
+    const a=previous.get(row.id),b=row.sample;
+    if(!a||!b||b.at<=a.at||b.sent<a.sent||b.received<a.received)return null;
+    down+=(b.sent-a.sent)*8000/(b.at-a.at);
+    up+=(b.received-a.received)*8000/(b.at-a.at);
+  }
+  return [down,up];
+}
+function rateText(bits){
+  const level=bits>=1e9?3:bits>=1e6?2:bits>=1000?1:0;
+  return '<b>'+Number((bits/1000**level).toFixed(2)).toLocaleString('ru-RU')+'</b>'+['бит/с','Кбит/с','Мбит/с','Гбит/с'][level];
+}
+const personDialog=document.querySelector('#person-dialog');
+let personRun=0;
+let personBusy=false;
+personDialog.addEventListener('cancel',e=>{if(personBusy)e.preventDefault()});
+personDialog.addEventListener('close',()=>{personRun++;refreshPeople()});
+function inlineStats(id){
+  const view=inlineChecks.get(id);
+  if(!view)return '';
+  const meters=['Статус','↓ Приём','↑ Отдача'].map((title,i)=>{
+    const value=i===0?escapeHtml(view.label):view.rates?rateText(view.rates[i-1]):'—';
+    return '<div><div class="person-meter '+(!i&&view.online?'is-online':'')+'">'+value+'</div>'+title+'</div>';
+  });
+  return '<div class="person-meters">'+meters.join('')+'</div><small>'+escapeHtml(view.note)+'</small>';
+}
+function paintStats(id){
+  const btn=Array.from(document.querySelectorAll('#users-table [data-op="check"]')).find(el=>el.dataset.person===id);
+  if(!btn)return;
+  btn.setAttribute('aria-expanded',String(inlineChecks.has(id)));
+  btn.closest('.person-actions').nextElementSibling.innerHTML=inlineStats(id);
+}
+async function toggleCheck(id,url){
+  if(inlineChecks.delete(id)){paintStats(id);return;}
+  const view={label:'—',note:'Проверяем соединение…'};
+  inlineChecks.set(id,view);
+  paintStats(id);
+  let previous=new Map();
+  while(inlineChecks.get(id)===view){
+    if(!personById(id)){inlineChecks.delete(id);return;}
+    if(!document.hidden&&document.querySelector('#page-users').classList.contains('active')){
+      try{
+        const data=await apiRequest(url+'/connection');
+        if(inlineChecks.get(id)!==view)return;
+        const rows=data.profiles;
+        view.online=rows.some(p=>p.state==='recent');
+        const unknown=rows.some(p=>p.state==='unknown'||!p.sample);
+        view.rates=currentRates(rows,previous);
+        previous=new Map(rows.map(p=>[p.id,p.sample]));
+        view.label=view.online?'В сети':unknown?'Нет данных':rows.length?'Не в сети':'Нет профиля';
+        view.note=!rows.length?'Нет активных профилей':unknown?'Данные неполные':view.rates?
+          'Обновлено в '+new Date(data.checkedAt).toLocaleTimeString('ru-RU'):'Замер скорости · 8 сек.';
+      }catch(error){
+        if(inlineChecks.get(id)!==view)return;
+        previous.clear();
+        Object.assign(view,{label:'Нет данных',online:false,rates:null,note:error.message});
+      }
+      paintStats(id);
+    }else previous.clear();
+    await new Promise(resolve=>setTimeout(resolve,8000));
+  }
+}
+document.querySelector('#users-table').addEventListener('click',event=>{
+  const button=event.target.closest('button[data-person]');
+  if(!button||!liveMode||personBusy)return;
+  const user=personById(button.dataset.person);
+  if(!user)return;
+  const op=button.dataset.op;
+  const url=user.ownerId?'/admin/users/'+encodeURIComponent(user.ownerId)+'/profiles/'+encodeURIComponent(user.peerId):user.peerId?'/admin/unassigned/'+encodeURIComponent(user.peerId):'/admin/users/'+encodeURIComponent(user.id);
+  if(op==='check'){toggleCheck(user.id,url);return;}
+  const deleting=op==='delete';
+  const profiles=user.profiles.filter(p=>p.status==='active').map(p=>p.id);
+  const note=personDialog.querySelector('p'),ok=personDialog.querySelector('.person-ok'),back=personDialog.querySelector('.person-back');
+  personDialog.querySelector('h2').textContent=deleting?(user.peerId?'Удалить профиль?':'Удалить пользователя?'):'Отозвать доступ?';
+  personDialog.querySelector('strong').textContent=user.name+' · '+user.email;
+  ok.hidden=false;
+  ok.textContent=deleting?'Удалить полностью':'Отозвать';
+  back.textContent='Отмена';
+  back.onclick=()=>personDialog.close();
+  note.textContent='Активных профилей — '+profiles.length+'. '+(deleting?
+    'Доступ будет отозван. Учётная запись, все профили, подписки, сеансы и привязки телефонов будут удалены без возможности отмены.':
+    'Все действующие VPN-профили перестанут работать. Учётная запись и привязки телефонов сохранятся.');
+  if(user.peerId)note.textContent=deleting?'Этот профиль и его QR-код будут удалены. Активный доступ будет отозван. Отменить удаление нельзя.':'Профиль перестанет работать, запись сохранится.';
+  if(user.ownerId)note.textContent+=' Владелец и остальные профили сохранятся.';
+  personDialog.showModal();
+  const run=++personRun;
+  ok.onclick=async()=>{
+    if(personBusy||run!==personRun)return;
+    personBusy=back.disabled=ok.disabled=true;
+    note.textContent='Ждём подтверждения от серверов…';
+    try{
+      await apiRequest(url+(deleting?'':'/revoke'),{method:deleting?'DELETE':'POST',body:{confirm:op,profiles}});
+      inlineChecks.delete(user.id);paintStats(user.id);
+      personDialog.close();
+      showToast(deleting?(user.peerId?'Профиль удалён':'Пользователь удалён'):'Доступ отозван');
+    }catch(error){note.textContent=error.message;ok.hidden=true;back.textContent='Закрыть';}
+    finally{
+      personBusy=back.disabled=ok.disabled=false;
+      await loadLiveData().catch(()=>showToast('Обновите список пользователей.'));
+    }
+  };
+});
