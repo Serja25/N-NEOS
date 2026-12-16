@@ -54,6 +54,11 @@ jobs:
         run: flutter pub get
         working-directory: .
 
+      - name: Test automatic WireGuard port selection
+        run: |
+          cat ios/PortSelection.swift ios/PortSelectionTests.swift > "$RUNNER_TEMP/PortTests.swift"
+          swift "$RUNNER_TEMP/PortTests.swift"
+
       - name: Prepare independent iOS VPN extension
         run: python3 ios/prepare_tunnel.py
         working-directory: .

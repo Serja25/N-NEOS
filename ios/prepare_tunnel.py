@@ -61,10 +61,16 @@ def patch_provider(text):
     # iOS suspends Runner normally. Only NetworkExtension owns the tunnel.
     text = remove_region(text, "  /// The app pings", "  private let log")
     text = remove_region(text, "  private let watchdogQueue", "  private lazy var adapter")
-    text = text.replace("[weak self, log] error in", "[log] error in")
-    text = text.replace("      } else {\n        self?.startWatchdog()\n", "")
+    monitor = (ROOT / "ios/PortMonitor.swift.inc").read_text(encoding="utf-8")
+    selector = (ROOT / "ios/PortSelection.swift").read_text(encoding="utf-8")
+    text = text.replace("  private lazy var adapter", monitor + "\n  private lazy var adapter")
+    text = text.replace("        self?.startWatchdog()",
+                        '        self?.monitorPorts(config, address: address)')
+    text = text.replace("    adapter.start(", '    let address = options?["endpoint"] as? String ?? ""\n    adapter.start(')
     text = remove_region(text, "    watchdogQueue.sync {", "    adapter.stop {")
-    return remove_region(text, "  open override func handleAppMessage(", "  private static func configuration(")
+    text = text.replace("    adapter.stop {", "    stopPortSelection()\n    adapter.stop {")
+    text = remove_region(text, "  open override func handleAppMessage(", "  private static func configuration(")
+    return text + "\n" + selector
 
 
 def check_sources(host, provider):
@@ -77,6 +83,7 @@ def check_sources(host, provider):
         "proto.disconnectOnSleep = false", 'case "down":', "self.stop(manager.connection)",
         "connection.stopVPNTunnel()", "connection.startVPNTunnel(options: options)",
     )) or not all(value in provider for value in (
+        "self?.monitorPorts(config,", "stopPortSelection()\n    adapter.stop", "struct PortSelection",
         "adapter.start(", "adapter.stop {", "completionHandler(error)", "completionHandler()",
     )):
         raise SystemExit("Incomplete iOS tunnel implementation.")
