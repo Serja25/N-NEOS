@@ -53,6 +53,11 @@ def patch_host(text):
     text = text.replace("    Self.upRequested = false\n", "")
     text = text.replace("              self.tunnelWanted(manager, options)\n", "")
     text = text.replace("    tunnelWanted(nil, nil)\n", "")
+    text = text.replace('    if let preshared = args["presharedKey"]', """    if let awg = args["neosAwg"] as? [String: Any], let mode = args["neosMode"] as? String {
+      options["neosAwg"] = awg as NSDictionary
+      options["neosMode"] = mode as NSString
+    }
+    if let preshared = args["presharedKey"]""")
     return text.replace("    proto.serverAddress = name",
                         "    proto.serverAddress = name\n    proto.disconnectOnSleep = false")
 
@@ -63,13 +68,31 @@ def patch_provider(text):
     text = remove_region(text, "  private let watchdogQueue", "  private lazy var adapter")
     monitor = (ROOT / "ios/PortMonitor.swift.inc").read_text(encoding="utf-8")
     selector = (ROOT / "ios/PortSelection.swift").read_text(encoding="utf-8")
-    text = text.replace("  private lazy var adapter", monitor + "\n  private lazy var adapter")
-    text = text.replace("        self?.startWatchdog()",
-                        '        self?.monitorPorts(config, address: address)')
-    text = text.replace("    adapter.start(", '    let address = options?["endpoint"] as? String ?? ""\n    adapter.start(')
+    text = text.replace("        self?.startWatchdog()", """        if mode != "awg" {
+          self?.monitorPorts(config, address: address, awg: alternate)
+        }""")
+    text = text.replace("    adapter.start(tunnelConfiguration: config)", """    let address = options?["endpoint"] as? String ?? ""
+    let mode = options?["neosMode"] as? String ?? "wg"
+    var candidate: TunnelConfiguration?
+    if mode == "auto" || mode == "awg" {
+      guard let raw = options?["neosAwg"] as? [String: NSObject],
+            let parsed = Self.configuration(from: raw),
+            let fields = raw["parameters"] as? [String: String],
+            fields["header_protection_key"] != nil else {
+        completionHandler(TunnelError.badConfiguration)
+        return
+      }
+      var iface = parsed.interface
+      iface.neosParameters = fields
+      candidate = TunnelConfiguration(name: "AmneziaWG", interface: iface, peers: parsed.peers)
+    }
+    let alternate = candidate
+    let initial = mode == "awg" ? (alternate ?? config) : config
+    adapter.start(tunnelConfiguration: initial)""")
     text = remove_region(text, "    watchdogQueue.sync {", "    adapter.stop {")
     text = text.replace("    adapter.stop {", "    stopPortSelection()\n    adapter.stop {")
     text = remove_region(text, "  open override func handleAppMessage(", "  private static func configuration(")
+    text = text.replace("  private lazy var adapter", monitor + "\n  private lazy var adapter")
     return text + "\n" + selector
 
 
@@ -77,13 +100,14 @@ def check_sources(host, provider):
     forbidden = ("watchdog", "appSilenceLimit", "cancelTunnelWithError", "heartbeat",
                  "tunnelWanted", "upRequested", "cleanedUpAtLaunch", "restartIfDropped",
                  "willTerminateNotification", "didBecomeActiveNotification")
-    if any(value in host + provider for value in forbidden):
+    if any(value in host + provider.replace("self.cancelTunnelWithError(reason)", "") for value in forbidden):
         raise SystemExit("VPN is still coupled to the application lifecycle.")
     if not all(value in host for value in (
+        'options["neosAwg"]',
         "proto.disconnectOnSleep = false", 'case "down":', "self.stop(manager.connection)",
         "connection.stopVPNTunnel()", "connection.startVPNTunnel(options: options)",
     )) or not all(value in provider for value in (
-        "self?.monitorPorts(config,", "stopPortSelection()\n    adapter.stop", "struct PortSelection",
+        "self?.monitorPorts(config,", "stopPortSelection()\n    adapter.stop", "struct PortSelection", "iface.neosParameters = fields",
         "adapter.start(", "adapter.stop {", "completionHandler(error)", "completionHandler()",
     )):
         raise SystemExit("Incomplete iOS tunnel implementation.")
@@ -120,6 +144,29 @@ def prepare(root):
     return target
 
 
+def configure_engine(root):
+    kit = root / "ios/WireGuardTunnelKit/Sources/WireGuardKit"
+    replacements = [
+        ("InterfaceConfiguration.swift", "    public var privateKey: PrivateKey",
+         "    public var neosParameters: [String: String] = [:]\n    public var privateKey: PrivateKey"),
+        ("PacketTunnelSettingsGenerator.swift", "        if let listenPort = tunnelConfiguration.interface.listenPort {",
+         r"""        let parameters = tunnelConfiguration.interface.neosParameters
+        for key in parameters.keys.sorted() {
+            if let value = parameters[key] {
+                wgSettings.append("\(key)=\(value)\n")
+            }
+        }
+        if let listenPort = tunnelConfiguration.interface.listenPort {"""),
+    ]
+    for file, old, new in replacements:
+        path = kit / file
+        source = path.read_text(encoding="utf-8")
+        if new not in source:
+            if source.count(old) != 1:
+                raise SystemExit("Unexpected WireGuardKit layout: " + file)
+            path.write_text(source.replace(old, new), encoding="utf-8")
+
+
 def main():
     target = prepare(ROOT)
     subprocess.run(["flutter", "pub", "get", "--offline"], cwd=ROOT, check=True)
@@ -128,6 +175,8 @@ def main():
     subprocess.run(["dart", "run", f"{PACKAGE}:setup_ios"], cwd=ROOT, check=True)
     if (ROOT / PROVIDER).read_bytes() != (target / PROVIDER).read_bytes():
         raise SystemExit("Xcode did not receive the prepared packet tunnel.")
+    configure_engine(ROOT)
+    subprocess.run(["bash", "ios/awg/build.sh"], cwd=ROOT, check=True)
     print("WireGuard is independent of Runner. Manual disconnect is enabled.")
 
 

@@ -1,3 +1,7 @@
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
+
+import 'protocol_settings.dart';
 import 'portal_game.dart';
 
 import 'package:neos/core/theme/portal_themes.dart';
@@ -928,6 +932,8 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                   ],
                 ),
                 const SizedBox(height: 14),
+                if (defaultTargetPlatform == TargetPlatform.iOS)
+                  const ProtocolSettings(),
                 Text(tr('Язык', 'Language')),
                 const SizedBox(height: 8),
                 SegmentedButton<bool>(

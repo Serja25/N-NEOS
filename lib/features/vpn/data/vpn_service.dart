@@ -1,3 +1,9 @@
+import 'package:cryptography/cryptography.dart' show Sha256;
+
+import 'dart:convert';
+
+import 'awg_profile.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -7,12 +13,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_wireguard_tunnel/flutter_wireguard_tunnel.dart';
 
 /// VPN connection status.
-enum VPNStatus {
-  disconnected,
-  connecting,
-  connected,
-  failed,
-}
+enum VPNStatus { disconnected, connecting, connected, failed }
 
 /// VPN connection statistics.
 ///
@@ -36,16 +37,16 @@ class VPNStatistics {
   factory VPNStatistics.empty() => const VPNStatistics();
 
   factory VPNStatistics.fromMap(Map<String, dynamic> map) => VPNStatistics(
-        bytesSent: (map['bytesSent'] as num?)?.toInt() ?? 0,
-        bytesReceived: (map['bytesReceived'] as num?)?.toInt() ?? 0,
-        packetsSent: (map['packetsSent'] as num?)?.toInt() ?? 0,
-        packetsReceived: (map['packetsReceived'] as num?)?.toInt() ?? 0,
-        lastHandshake: map['lastHandshake'] == null
-            ? null
-            : DateTime.fromMillisecondsSinceEpoch(
-                (map['lastHandshake'] as num).toInt(),
-              ),
-      );
+    bytesSent: (map['bytesSent'] as num?)?.toInt() ?? 0,
+    bytesReceived: (map['bytesReceived'] as num?)?.toInt() ?? 0,
+    packetsSent: (map['packetsSent'] as num?)?.toInt() ?? 0,
+    packetsReceived: (map['packetsReceived'] as num?)?.toInt() ?? 0,
+    lastHandshake: map['lastHandshake'] == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(
+            (map['lastHandshake'] as num).toInt(),
+          ),
+  );
 
   int get totalBytes => bytesSent + bytesReceived;
   String get formattedTotal => _formatBytes(totalBytes);
@@ -91,27 +92,27 @@ class VPNServer {
   });
 
   factory VPNServer.fromMap(Map<String, dynamic> map) => VPNServer(
-        id: map['id'] as String? ?? '',
-        name: map['name'] as String? ?? '',
-        country: map['country'] as String? ?? '',
-        countryName: map['countryName'] as String? ?? '',
-        city: map['city'] as String?,
-        latitude: (map['lat'] as num?)?.toDouble() ?? 0,
-        longitude: (map['lon'] as num?)?.toDouble() ?? 0,
-        load: (map['load'] as num?)?.toInt() ?? 0,
-        capacity: (map['capacity'] as num?)?.toInt() ?? 100,
-        endpoint: map['endpoint'] as String? ?? '',
-        publicKey: map['publicKey'] as String? ?? '',
-      );
+    id: map['id'] as String? ?? '',
+    name: map['name'] as String? ?? '',
+    country: map['country'] as String? ?? '',
+    countryName: map['countryName'] as String? ?? '',
+    city: map['city'] as String?,
+    latitude: (map['lat'] as num?)?.toDouble() ?? 0,
+    longitude: (map['lon'] as num?)?.toDouble() ?? 0,
+    load: (map['load'] as num?)?.toInt() ?? 0,
+    capacity: (map['capacity'] as num?)?.toInt() ?? 100,
+    endpoint: map['endpoint'] as String? ?? '',
+    publicKey: map['publicKey'] as String? ?? '',
+  );
 
   double get loadPercent => capacity > 0 ? load / capacity * 100 : 0;
   String get flagEmoji => country.isEmpty
       ? ''
       : country
-          .toUpperCase()
-          .codeUnits
-          .map((code) => String.fromCharCode(code + 127397))
-          .join();
+            .toUpperCase()
+            .codeUnits
+            .map((code) => String.fromCharCode(code + 127397))
+            .join();
 }
 
 /// Reads WireGuard profiles from QR codes and controls the platform tunnel.
@@ -206,7 +207,56 @@ class VPNService {
   static Future<bool> hasProfile() async =>
       (await _storage.read(key: _profileKey))?.trim().isNotEmpty ?? false;
 
+  static const _pairs = 'neos_awg_pairs_v1';
+  static Future<String> _pairId(WireGuardConfig wg) async {
+    final identity = jsonEncode([
+      wg.serverPublicKey,
+      wg.address,
+      wg.endpoint.split(':').first,
+      wg.privateKey,
+    ]);
+    return base64Url.encode((await Sha256().hash(utf8.encode(identity))).bytes);
+  }
+
+  static Future<Map<String, dynamic>> _pairsMap() async =>
+      jsonDecode(await _storage.read(key: _pairs) ?? '{}')
+          as Map<String, dynamic>;
+  static Future<WireGuardConfig?> _primary() async {
+    final raw = await _storage.read(key: _profileKey);
+    return raw == null ? null : WireGuardConfig.parse(raw);
+  }
+
+  static Future<String> protocolMode() async {
+    final wg = await _primary();
+    if (wg == null) {
+      return 'missing';
+    }
+    return (await _pairsMap())[await _pairId(wg)]?['mode'] as String? ??
+        'unpaired';
+  }
+
+  static Future<void> setProtocol(String mode, {String? qr}) async {
+    final wg = await _primary();
+    if (wg == null) {
+      throw const FormatException();
+    }
+    final pairs = await _pairsMap();
+    final id = await _pairId(wg);
+    if (mode == 'remove') {
+      pairs.remove(id);
+    } else {
+      final raw = qr ?? pairs[id]?['qr'] as String?;
+      if (raw == null || !['auto', 'wg', 'awg'].contains(mode)) {
+        throw const FormatException();
+      }
+      AwgProfile.decode(raw, wg.endpoint.split(':').first);
+      pairs[id] = {'mode': mode, 'qr': raw};
+    }
+    await _storage.write(key: _pairs, value: jsonEncode(pairs));
+  }
+
   static Future<void> removeProfile() async {
+    await _storage.delete(key: _pairs);
     if (_lastStatus == VPNStatus.connected) await _tunnel.stop();
     await _storage.delete(key: _profileKey);
     await _storage.delete(key: 'neos_saved_qr_v1');
@@ -228,7 +278,20 @@ class VPNService {
         _publish(VPNStatus.disconnected);
         return false;
       }
-      await _tunnel.start(WireGuardConfig.parse(profile));
+      final wg = WireGuardConfig.parse(profile);
+      final pair = Platform.isIOS
+          ? (await _pairsMap())[await _pairId(wg)]
+          : null;
+      if (pair == null || pair['mode'] == 'wg') {
+        await _tunnel.start(wg);
+      } else {
+        final awg = AwgProfile.decode(pair['qr'], wg.endpoint.split(':').first);
+        final args = wg.toMap()..removeWhere((_, v) => v == null);
+        args['neosAwg'] = awg;
+        args['neosMode'] = pair['mode'];
+        await const MethodChannel('flutter_wireguard_tunnel')
+            .invokeMethod<bool>('up', args);
+      }
       await _refreshStatus();
       return _lastStatus == VPNStatus.connected;
     } catch (error) {
@@ -318,11 +381,11 @@ class VPNService {
   }
 
   static String _statusName(VPNStatus status) => switch (status) {
-        VPNStatus.disconnected => 'disconnected',
-        VPNStatus.connecting => 'connecting',
-        VPNStatus.connected => 'connected',
-        VPNStatus.failed => 'failed',
-      };
+    VPNStatus.disconnected => 'disconnected',
+    VPNStatus.connecting => 'connecting',
+    VPNStatus.connected => 'connected',
+    VPNStatus.failed => 'failed',
+  };
 
   static VPNServer _serverFromProfile(String profile) {
     String valueFor(String key) {

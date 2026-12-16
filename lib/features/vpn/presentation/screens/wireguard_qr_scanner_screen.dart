@@ -11,7 +11,8 @@ import '../../../../core/theme/app_theme.dart';
 
 /// Scanner for WireGuard QR profiles issued by the НЕОСЬ admin panel.
 class WireGuardQrScannerScreen extends StatefulWidget {
-  const WireGuardQrScannerScreen({super.key});
+  final bool awg;
+  const WireGuardQrScannerScreen({super.key, this.awg = false});
 
   @override
   State<WireGuardQrScannerScreen> createState() =>
@@ -43,7 +44,9 @@ class _WireGuardQrScannerScreenState extends State<WireGuardQrScannerScreen> {
     if (value == null || value.trim().isEmpty) return;
 
     try {
-      WireGuardConfig.parse(value);
+      if (!widget.awg) {
+        WireGuardConfig.parse(value);
+      }
       _handled = true;
       Navigator.of(context).pop(value.trim());
     } catch (_) {
@@ -117,8 +120,10 @@ class _WireGuardQrScannerScreenState extends State<WireGuardQrScannerScreen> {
                   const SizedBox(height: 10),
                   Text(
                     tr(
-                      'Наведите камеру на WireGuard QR-код,\nсозданный в панели администратора.',
-                      'Point the camera at the WireGuard QR code from your administrator.',
+                      widget.awg
+                          ? 'Отсканируйте мобильный QR-код AmneziaWG из панели НЕОСЬ.'
+                          : 'Наведите камеру на WireGuard QR-код,\nсозданный в панели администратора.',
+                      widget.awg ? 'Scan your NEOS mobile AmneziaWG QR code.' : 'Point the camera at the WireGuard QR code from your administrator.',
                     ),
                     textAlign: TextAlign.center,
                     style: TextStyle(

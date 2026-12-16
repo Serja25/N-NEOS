@@ -59,6 +59,11 @@ jobs:
           cat ios/PortSelection.swift ios/PortSelectionTests.swift > "$RUNNER_TEMP/PortTests.swift"
           swift "$RUNNER_TEMP/PortTests.swift"
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+
       - name: Prepare independent iOS VPN extension
         run: python3 ios/prepare_tunnel.py
         working-directory: .

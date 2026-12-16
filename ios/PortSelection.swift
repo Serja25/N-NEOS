@@ -13,10 +13,13 @@ struct PortSelection {
   private var sent: UInt64 = 0
   private var waitingSince: Double?
   private var lastSend: Double?
-  private var delay = 10.0
+  private var delay: Double
+  private(set) var hasReply = false
+  init(retries: Int = 0) { delay = [10.0, 12, 24, 48][min(max(retries,0),3)] }
 
   // Keep only counters. The runtime response also contains private keys.
   mutating func shouldSwitch(_ runtime: String?, at now: Double) -> Bool {
+    hasReply = false
     guard let runtime = runtime else {
       initialAttempt = nil
       waitingSince = nil
@@ -43,6 +46,7 @@ struct PortSelection {
     defer { received = rx; sent = tx }
     if rx != received || tx < sent {
       waitingSince = nil
+      hasReply = rx > received
       delay = 10
       return false
     }
