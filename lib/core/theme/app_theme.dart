@@ -618,7 +618,7 @@ class NeosTheme {
         indicatorColor: _electricPurple.withValues(alpha: 0.15),
         labelTextStyle: WidgetStateProperty.resolveWith<TextStyle>((states) {
           if (states.contains(WidgetState.selected)) {
-            return const TextStyle(
+            return TextStyle(
               fontFamily: 'SpaceGrotesk',
               color: _iceBlue,
               fontWeight: FontWeight.w600,
