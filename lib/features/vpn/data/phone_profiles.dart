@@ -11,6 +11,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_wireguard_tunnel/flutter_wireguard_tunnel.dart';
 import 'package:neos/core/constants/app_constants.dart';
 
+import 'awg_profile.dart';
+
 class PhoneProfiles extends ChangeNotifier {
   final FlutterSecureStorage _storage;
   final Dio _api;
@@ -294,7 +296,10 @@ class PhoneProfiles extends ChangeNotifier {
       final current = _vault;
       if (current == null) return;
       final options = Options(
-        headers: {'Authorization': 'Bearer ${current['token']}'},
+        headers: {
+          'Authorization': 'Bearer ${current['token']}',
+          'X-Neos-Awg': '1',
+        },
       );
       final response = await _api.get('profiles', options: options);
       final received = List<Map<String, dynamic>>.from(
@@ -302,7 +307,14 @@ class PhoneProfiles extends ChangeNotifier {
       );
       final oldIds = profiles.map((p) => p['id']).toSet();
       for (final p in received) {
-        WireGuardConfig.parse(configuration(p));
+        if (p['awg_box'] != null) {
+          final secret = current['keys'][p['pub']] as String;
+          p['awg'] = await openAwg(p, secret);
+          p.remove('awg_box');
+        } else {
+          p.remove('awg');
+          WireGuardConfig.parse(configuration(p));
+        }
       }
       final available = response.data['data']['available'] as int? ?? 8;
       if (available < 0 || available > 8) throw const FormatException();
@@ -372,8 +384,57 @@ class PhoneProfiles extends ChangeNotifier {
     }
   }
 
+  static Future<Map<String, dynamic>> openAwg(
+    Map<String, dynamic> p,
+    String secret,
+  ) async {
+    final box = base64Decode(p['awg_box'] as String);
+    if (box.length <= 60 || box.length > 65536) {
+      throw const FormatException();
+    }
+    final algorithm = X25519();
+    final pair = await algorithm.newKeyPairFromSeed(base64Decode(secret));
+    final shared = await algorithm.sharedSecretKey(
+      keyPair: pair,
+      remotePublicKey: SimplePublicKey(
+        box.sublist(0, 32),
+        type: KeyPairType.x25519,
+      ),
+    );
+    final key = await Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
+      secretKey: shared,
+      nonce: utf8.encode(p['id'] as String),
+      info: utf8.encode('neos/awg-air/v1'),
+    );
+    final clear = await AesGcm.with256bits().decrypt(
+      SecretBox.fromConcatenation(
+        box.sublist(32),
+        nonceLength: 12,
+        macLength: 16,
+      ),
+      secretKey: key,
+    );
+    final client = jsonDecode(utf8.decode(clear)) as Map<String, dynamic>;
+    final data = AwgProfile.validate({
+      ...client,
+      'client_priv_key': secret,
+    }, (p['endpoint'] as String).split(':').first);
+    if (data['endpoint'] != p['endpoint'] ||
+        client['client_ip'] != p['address'] ||
+        client['server_pub_key'] != p['server_key']) {
+      throw const FormatException();
+    }
+    return client;
+  }
+
   String configuration(Map<String, dynamic> p) {
     final key = _vault?['keys'][p['pub']];
+    if (p['awg'] != null && key is String) {
+      return AwgProfile.standalone({
+        ...p['awg'] as Map<String, dynamic>,
+        'client_priv_key': key,
+      });
+    }
     if (key is! String ||
         !RegExp(r'^[a-zA-Z0-9.-]+:[0-9]{1,5}$')
             .hasMatch(p['endpoint'] as String) ||

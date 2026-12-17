@@ -207,10 +207,11 @@
             <select name="deviceType">
               <optgroup label="WireGuard">
                 <option value="mobile">Телефон · QR WireGuard</option>
-                <option value="iphone">НЕОСЬ · Отправить на iPhone</option>
+                <option value="iphone">НЕОСЬ · Отправить WireGuard на iPhone</option>
                 <option value="router">Keenetic · WireGuard</option>
               </optgroup>
               <optgroup label="AmneziaWG 3.1">
+                <option value="awg-iphone">НЕОСЬ · Отправить AmneziaWG на iPhone</option>
                 <option value="awg-mobile">Телефон · AmneziaWG</option>
                 <option value="awg-router">Keenetic · AmneziaWG</option>
               </optgroup>
@@ -257,10 +258,11 @@
     </dialog>
     <dialog id="send-user-dialog" class="dialog">
       <form id="send-user-form">
-        <div class="dialog-top"><div><div class="eyebrow">НЕОСЬ · WIREGUARD</div><h2>Отправить на iPhone</h2></div><button class="close-button" type="button" aria-label="Закрыть" data-close-send>×</button></div>
+        <div class="dialog-top"><div><div class="eyebrow">НЕОСЬ · VPN</div><h2>Отправить на iPhone</h2></div><button class="close-button" type="button" aria-label="Закрыть" data-close-send>×</button></div>
         <p id="send-user-address" class="dialog-note"></p>
         <label>Устройство<select name="phoneId" required></select></label>
         <label>Сервер<select name="serverId" required></select></label>
+        <label>Протокол<select name="deliveryType"><option value="iphone">WireGuard</option><option value="awg-iphone">AmneziaWG 3.1 · отдельный профиль</option></select></label>
         <label>Название профиля<input name="profile" maxlength="60" required /></label>
         <label>SSH-пароль VPS<input name="password" type="password" autocomplete="new-password" maxlength="200" required /></label>
         <p class="dialog-note">Почту вводит сам пользователь. Перед отправкой сверьте номер iPhone с разделом «Профили».</p>

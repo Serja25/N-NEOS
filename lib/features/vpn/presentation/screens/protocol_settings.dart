@@ -115,6 +115,13 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
         const SizedBox(height: 8),
         if (mode == 'loading')
           const LinearProgressIndicator()
+        else if (mode == 'standalone')
+          Text(
+            tr(
+              'AmneziaWG · отдельный профиль. Для смены откройте «Профили».',
+              'AmneziaWG only. Open Profiles to switch.',
+            ),
+          )
         else if (mode == 'missing')
           Text(
             tr(

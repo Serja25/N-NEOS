@@ -49,6 +49,17 @@ test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   assert.notEqual(api.nextKey(first.id),pub);
   assert.equal((await list(a)).profiles[0].pub,pub);
   assert.deepEqual((await list(b)).profiles,[]);
+  db.exec("INSERT INTO wireguard_peers VALUES('aw','mobile','a','10.8.1.2','active','now')");
+  const awgPub=api.nextKey(first.id);
+  const settings={hostName:'192.0.2.1',port:5858,server_pub_key:randomBytes(32).toString('base64'),psk_key:randomBytes(32).toString('base64')};
+  api.assign({id:'aw',publicKey:awgPub},api.recipient(first.id),{},settings);
+  const air=async phone=>(await (await fetch('http://127.0.0.1:'+listener.address().port+'/api/v1/phones/profiles',{
+    headers:{authorization:'Bearer '+phone.token,'X-Neos-Awg':'1'}})).json()).data.profiles;
+  assert.equal((await list(a)).profiles.length,1);
+  assert.deepEqual(await air(b),[]);
+  const sent=(await air(a)).find(p=>p.id==='aw');
+  assert.equal(sent.endpoint,'192.0.2.1:5858');
+  assert(sent.awg_box && !JSON.stringify(sent).includes(settings.psk_key));
   await ack(b);
   assert.equal(api.status('p').received,null);
   await ack(a);

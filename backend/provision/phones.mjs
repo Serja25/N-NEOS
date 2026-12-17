@@ -1,4 +1,19 @@
-import {randomBytes, randomUUID, createHash} from 'node:crypto';
+import {randomBytes, randomUUID, createHash, createCipheriv, createPublicKey, generateKeyPairSync, diffieHellman, hkdfSync} from 'node:crypto';
+
+// Seal AWG parameters for one pre-registered iPhone key. No client private key on the server.
+function sealAwg(peer, settings) {
+  const recipient = createPublicKey({format:'jwk',key:{
+    kty:'OKP',crv:'X25519',x:Buffer.from(peer.publicKey,'base64').toString('base64url'),
+  }});
+  const ephemeral = generateKeyPairSync('x25519');
+  const shared = diffieHellman({privateKey:ephemeral.privateKey,publicKey:recipient});
+  const key = hkdfSync('sha256',shared,peer.id,'neos/awg-air/v1',32);
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm',key,nonce);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(settings),'utf8'),cipher.final()]);
+  return Buffer.concat([Buffer.from(ephemeral.publicKey.export({format:'jwk'}).x,'base64url'),
+    nonce,ciphertext,cipher.getAuthTag()]).toString('base64');
+}
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const validKey = key => typeof key === 'string' && /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(key)
@@ -29,6 +44,9 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
       endpoint TEXT NOT NULL, server_key TEXT NOT NULL, received INTEGER
     );
   `);
+  if (!db.pragma('table_info(phone_profiles)').some(c => c.name === 'awg_box')) {
+    db.exec('ALTER TABLE phone_profiles ADD COLUMN awg_box TEXT');
+  }
   // A device registration is not an account login. A supplied email is only
   // a contact address. Profiles are still delivered by phone ID and key.
   if (!db.pragma('table_info(phones)').some(c => c.name === 'origin')) {
@@ -197,9 +215,11 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
     next();
   }
   app.get('/api/v1/phones/profiles',auth,(req,res)=>{
-    const profiles=db.prepare(`SELECT p.peer AS id,p.pub,p.endpoint,p.server_key,w.name,w.address,s.name AS server
+    res.set('Cache-Control','no-store');
+    const supportsAwg = req.get('X-Neos-Awg') === '1';
+    const profiles=db.prepare(`SELECT p.peer AS id,p.awg_box,p.pub,p.endpoint,p.server_key,w.name,w.address,s.name AS server
       FROM phone_profiles p JOIN phone_keys k ON k.pub=p.pub JOIN wireguard_peers w ON w.id=p.peer
-      JOIN servers s ON s.id=w.server_id WHERE k.phone=? AND w.status='active' ORDER BY w.created_at DESC`).all(req.phone.id);
+      JOIN servers s ON s.id=w.server_id WHERE k.phone=? AND w.status='active' AND (p.awg_box IS NULL OR ?=1) ORDER BY w.created_at DESC`).all(req.phone.id,Number(supportsAwg));
     db.prepare('UPDATE phones SET seen=? WHERE id=?').run(Date.now(),req.phone.id);
     res.json({data:{label:req.phone.label, email:req.phone.email,
       device:req.phone.id.slice(0,8).toUpperCase(), profiles, available:keys.all(req.phone.id).length}});
@@ -245,10 +265,11 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
       if (!pub) throw new Error('Откройте НЕОСЬ на iPhone для обновления ключей и повторите отправку.');
       return pub;
     },
-    assign(peer,phone,server) {
+    assign(peer,phone,server,awg=null) {
       if (!active.get(phone.id)) throw new Error('Привязка отменена.');
-      db.prepare('INSERT INTO phone_profiles(peer,pub,endpoint,server_key) VALUES (?,?,?,?)')
-        .run(peer.id,peer.publicKey,server.endpoint,server.wg_public_key);
+      db.prepare('INSERT INTO phone_profiles(peer,pub,endpoint,server_key,awg_box) VALUES (?,?,?,?,?)')
+        .run(peer.id,peer.publicKey,awg ? awg.hostName+':'+awg.port : server.endpoint,
+          awg ? awg.server_pub_key : server.wg_public_key,awg ? sealAwg(peer,awg) : null);
     },
     status(id) {
       return db.prepare('SELECT p.received,f.label FROM phone_profiles p JOIN phone_keys k ON p.pub=k.pub JOIN phones f ON f.id=k.phone WHERE peer=?').get(id);

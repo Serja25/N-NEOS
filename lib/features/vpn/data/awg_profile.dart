@@ -5,6 +5,18 @@ import 'dart:typed_data';
 /// Reads the compressed mobile QR produced by backend/provision/awg.mjs.
 /// Only allow known WireGuard IPC fields, never arbitrary configuration lines.
 class AwgProfile {
+  static const prefix = 'NEOS-AWG-1:';
+  static String standalone(Map<String, dynamic> client) {
+    validate(client, client['hostName'] as String);
+    return prefix + jsonEncode(client);
+  }
+
+  static Map<String, dynamic> readStandalone(String raw) {
+    final client =
+        jsonDecode(raw.substring(prefix.length)) as Map<String, dynamic>;
+    return validate(client, client['hostName'] as String);
+  }
+
   static Never invalid() =>
       throw const FormatException('Invalid NEOS AWG profile');
   static Map<String, dynamic> decode(String qr, String host) {
@@ -32,6 +44,13 @@ class AwgProfile {
       invalid();
     }
     final client = jsonDecode(awg['last_config']);
+    return validate(client, host);
+  }
+
+  static Map<String, dynamic> validate(
+    Map<String, dynamic> client,
+    String host,
+  ) {
     if (client['hostName'] != host ||
         InternetAddress.tryParse(host)?.type != InternetAddressType.IPv4) {
       invalid();

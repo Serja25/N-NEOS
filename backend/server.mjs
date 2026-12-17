@@ -1145,10 +1145,10 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
   let input;
   try {
     const body = req.body || {};
-    if (body.deviceType === 'iphone') {
+    if (['iphone','awg-iphone'].includes(body.deviceType)) {
       const phone = phones.recipient(body.phoneId);
       if (!phone) throw new Error('Сначала привяжите iPhone и выберите его в списке.');
-      input = parsePeerRequest({...body, deviceType:'mobile', ownerName:phone.owner_name, ownerEmail:phone.email},automatic);
+      input = parsePeerRequest({...body, deviceType:body.deviceType === 'awg-iphone' ? 'awg-mobile' : 'mobile', ownerName:phone.owner_name, ownerEmail:phone.email},automatic);
       input.phone = phone;
     } else {
       input = parsePeerRequest(body,automatic);
@@ -1201,7 +1201,7 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
     const peer = { id: id(), serverId: server.id, name: input.name, deviceType: input.deviceType, address, publicKey, routerLanSubnet: input.routerLanSubnet, status: 'pending', createdAt: nowIso() };
     peerId = peer.id;
     const psk = awg ? crypto.randomBytes(32).toString('base64') : null;
-    const profile = awg ? awgProfile(info,server.ssh_host,privateKey,publicKey,psk,input.deviceType==='mobile') : null;
+    const profile = awg && !input.phone ? awgProfile(info,server.ssh_host,privateKey,publicKey,psk,input.deviceType==='mobile') : null;
     const claim = source === 'qr' && !awg ? crypto.randomBytes(32).toString('base64url') : null;
     const config = input.phone ? null : profile?.config ?? [
       '[Interface]',
@@ -1228,7 +1228,10 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`).run(peer.id, peer.serverId, peer.name, peer.deviceType, peer.address, peer.publicKey, peer.createdAt, owner?.id ?? null, source, peer.routerLanSubnet, input.protocol);
     if (claim) phones.issueQr(peer.id, claim);
 
-    if (input.phone) phones.assign(peer,input.phone,server);
+    if (input.phone) phones.assign(peer,input.phone,server,awg ? {
+      hostName:server.ssh_host, port:info.port, server_pub_key:info.server,
+      client_ip:address, psk_key:psk, ...info.fields,
+    } : null);
     const marker = `# NEOS-PEER ${publicKey}`;
     const script = `set -Eeuo pipefail
 CONFIG=/etc/wireguard/neos0.conf

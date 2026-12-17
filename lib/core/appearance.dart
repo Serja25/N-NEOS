@@ -5,6 +5,30 @@ final appearance = ValueNotifier(0);
 bool gameMode = true;
 bool english = false;
 int palette = 0;
+int portalMotion = 0;
+int skyMotion = 0;
+int skyColor = 0;
+const skies = [
+  Color(0xff000000),
+  Color(0xff102959),
+  Color(0xff381652),
+  Color(0xff063d37),
+  Color(0xff53152e),
+  Color(0xff273343),
+  Color(0xff492714),
+];
+const motions = [
+  ('Классика', 'Classic'),
+  ('Спираль', 'Spiral'),
+  ('Волны', 'Waves'),
+  ('Орбиты', 'Orbits'),
+];
+const backdrops = [
+  ('Карта', 'Map'),
+  ('Звёзды', 'Stars'),
+  ('Сияние', 'Aurora'),
+  ('Без движения', 'Still'),
+];
 const palettes = [
   ('Фиолетовый', 'Violet', Color(0xffb84eff), Color(0xff00d4ff)),
   ('Ледяной', 'Glacier', Color(0xff479aff), Color(0xff86faff)),
@@ -22,13 +46,35 @@ const palettes = [
 String tr(String ru, String en) => english ? en : ru;
 Future<void> loadAppearance() async {
   final p = await SharedPreferences.getInstance();
+  portalMotion = (p.getInt('neos.motion') ?? 0).clamp(0, motions.length - 1);
+  skyMotion = (p.getInt('neos.sky') ?? 0).clamp(0, backdrops.length - 1);
+  skyColor = (p.getInt('neos.bg') ?? 0).clamp(0, skies.length - 1);
   gameMode = p.getBool('neos.game') ?? true;
   english = p.getBool('neos.en') ?? false;
   palette = (p.getInt('neos.color') ?? 0).clamp(0, palettes.length - 1);
 }
 
-Future<void> changeAppearance({bool? en, int? color, bool? game}) async {
+Future<void> changeAppearance({
+  bool? en,
+  int? color,
+  bool? game,
+  int? motion,
+  int? sky,
+  int? bg,
+}) async {
   final p = await SharedPreferences.getInstance();
+  if (motion != null) {
+    await p.setInt('neos.motion', motion);
+    portalMotion = motion;
+  }
+  if (sky != null) {
+    await p.setInt('neos.sky', sky);
+    skyMotion = sky;
+  }
+  if (bg != null) {
+    await p.setInt('neos.bg', bg);
+    skyColor = bg;
+  }
   if (game != null) {
     await p.setBool('neos.game', game);
     gameMode = game;

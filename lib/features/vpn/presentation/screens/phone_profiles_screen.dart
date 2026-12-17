@@ -165,7 +165,7 @@ class _PhoneProfilesScreenState extends State<PhoneProfilesScreen> {
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 30),
             children: [
               Text(
-                tr('НЕОСЬ   /   WIREGUARD', 'НЕОСЬ   /   WIREGUARD'),
+                tr('НЕОСЬ   /   ПРОФИЛИ', 'НЕОСЬ   /   PROFILES'),
                 style: TextStyle(color: Color(0xff8adffc), letterSpacing: 2),
               ),
               const SizedBox(height: 18),
@@ -210,7 +210,7 @@ class _PhoneProfilesScreenState extends State<PhoneProfilesScreen> {
                     contentPadding: EdgeInsets.zero,
                     title: Text(profile['name'] as String),
                     subtitle: Text(
-                      "${profile['server']} · ${profile['endpoint']}",
+                      "${profile['awg'] == null ? 'WG' : 'AWG'} · ${profile['server']} · ${profile['endpoint']}",
                     ),
                     leading: const Icon(
                       Icons.vpn_key_outlined,

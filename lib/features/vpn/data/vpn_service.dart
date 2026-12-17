@@ -173,7 +173,9 @@ class VPNService {
     String profile, {
     bool fromPanel = false,
   }) async {
-    WireGuardConfig.parse(profile);
+    if (!profile.startsWith(AwgProfile.prefix)) {
+      WireGuardConfig.parse(profile);
+    }
     final server = _serverFromProfile(profile);
     if (server.endpoint.isEmpty || server.publicKey.isEmpty) {
       throw const FormatException(
@@ -227,6 +229,11 @@ class VPNService {
   }
 
   static Future<String> protocolMode() async {
+    if ((await _storage.read(key: _profileKey))
+            ?.startsWith(AwgProfile.prefix) ==
+        true) {
+      return 'standalone';
+    }
     final wg = await _primary();
     if (wg == null) {
       return 'missing';
@@ -277,6 +284,16 @@ class VPNService {
       if (!await _tunnel.prepare()) {
         _publish(VPNStatus.disconnected);
         return false;
+      }
+      if (profile.startsWith(AwgProfile.prefix)) {
+        final awg = AwgProfile.readStandalone(profile);
+        final args = Map<String, dynamic>.from(awg)..remove('parameters');
+        args['neosAwg'] = awg;
+        args['neosMode'] = 'awg';
+        await const MethodChannel('flutter_wireguard_tunnel')
+            .invokeMethod<bool>('up', args);
+        await _refreshStatus();
+        return _lastStatus == VPNStatus.connected;
       }
       final wg = WireGuardConfig.parse(profile);
       final pair = Platform.isIOS
@@ -398,9 +415,17 @@ class VPNService {
       return expression.firstMatch(profile)?.group(1)?.trim() ?? '';
     }
 
-    final endpoint = valueFor('Endpoint');
-    final publicKey = valueFor('PublicKey');
-    final displayName = endpoint.isEmpty ? 'WireGuard' : endpoint;
+    final awg = profile.startsWith(AwgProfile.prefix)
+        ? AwgProfile.readStandalone(profile)
+        : null;
+    final endpoint = awg?['endpoint'] as String? ?? valueFor('Endpoint');
+    final publicKey =
+        awg?['serverPublicKey'] as String? ?? valueFor('PublicKey');
+    final displayName = awg != null
+        ? 'AWG · $endpoint'
+        : endpoint.isEmpty
+        ? 'WireGuard'
+        : endpoint;
     return VPNServer(
       id: endpoint.isEmpty ? 'wireguard-profile' : endpoint,
       name: displayName,

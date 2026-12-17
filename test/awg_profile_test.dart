@@ -2,6 +2,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:neos/features/vpn/data/vpn_service.dart';
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neos/features/vpn/data/awg_profile.dart';
@@ -17,6 +18,21 @@ void main() {
     expect(data['parameters']['random_trailers'], 'true');
     expect(data['parameters']['rekey_after_time'], '100-120');
     expect(data['parameters']['jc'], '6');
+  });
+  test('Standalone AWG without WG or QR pairing', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    FlutterSecureStorage.setMockInitialValues({});
+    final root = jsonDecode(
+      utf8.decode(
+        zlib.decode(base64Url.decode(base64Url.normalize(qr)).sublist(12)),
+      ),
+    );
+    final client = jsonDecode(root['containers'].single['awg']['last_config']);
+    final profile = AwgProfile.standalone(client);
+    await VPNService.importProfile(profile, fromPanel: true);
+    expect(await VPNService.protocolMode(), 'standalone');
+    expect((await VPNService.getSavedServer())?.endpoint, '192.0.2.1:5858');
+    expect(await VPNService.savedQr(), isNull);
   });
   test('Reject another VPS and malformed QR', () {
     expect(() => AwgProfile.decode(qr, '192.0.2.2'), throwsFormatException);

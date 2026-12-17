@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart'
 
 import 'protocol_settings.dart';
 import 'portal_game.dart';
+import 'portal_motion.dart';
 
 import 'package:neos/core/theme/portal_themes.dart';
 import 'package:neos/core/appearance.dart';
@@ -255,10 +256,17 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           body: Stack(
             children: [
               // Фон: сканирующие линии + частицы + цифровой шум
-              _buildBackground(neos),
-
-              // Голографическая карта мира
-              _buildHolographicMap(neos),
+              Positioned.fill(
+                child: PortalSky(
+                  _reactorController,
+                  neos.iceBlue,
+                  neos.electricPurple,
+                ),
+              ),
+              if (skyMotion == 0) ...[
+                _buildBackground(neos),
+                _buildHolographicMap(neos),
+              ],
 
               if (gameMode)
                 Column(
@@ -419,7 +427,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         alignment: Alignment.center,
         children: [
           IgnorePointer(
-            child: gameMode
+            child: gameMode || portalMotion != 0
                 ? FittedBox(
                     fit: BoxFit.scaleDown,
                     child: SizedBox.square(
@@ -429,11 +437,26 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                         children: [
                           Positioned.fill(
                             child: CustomPaint(
-                              painter: DotPortal(
-                                _reactorController,
-                                _isOnline ? neos.iceBlue : neos.electricPurple,
-                                _isOnline ? neos.electricPurple : neos.iceBlue,
-                              ),
+                              painter: portalMotion != 0
+                                  ? MotionArt(
+                                      _reactorController,
+                                      portalMotion,
+                                      _isOnline
+                                          ? neos.iceBlue
+                                          : neos.electricPurple,
+                                      _isOnline
+                                          ? neos.electricPurple
+                                          : neos.iceBlue,
+                                    )
+                                  : DotPortal(
+                                      _reactorController,
+                                      _isOnline
+                                          ? neos.iceBlue
+                                          : neos.electricPurple,
+                                      _isOnline
+                                          ? neos.electricPurple
+                                          : neos.iceBlue,
+                                    ),
                             ),
                           ),
                           _buildCore(_isOnline, _isConnecting, neos),
@@ -949,11 +972,12 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                   contentPadding: EdgeInsets.zero,
                   title: Text(tr('Игровой режим', 'Game mode')),
                   subtitle: Text(
-                    tr('Точечный портал и змейка', 'Dot portal and snake'),
+                    tr('Змейка под порталом', 'Snake below the portal'),
                   ),
                   value: gameMode,
                   onChanged: (v) => changeAppearance(game: v),
                 ),
+                const MotionPicker(),
                 Text(tr('Тема оформления', 'Appearance theme')),
                 const SizedBox(height: 12),
                 PortalThemes(key: ValueKey(rev)),
@@ -1035,6 +1059,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       english = false;
       palette = 0;
       gameMode = true;
+      portalMotion = skyMotion = skyColor = 0;
       appearance.value++;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

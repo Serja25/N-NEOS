@@ -528,7 +528,7 @@ sendForm.addEventListener('submit',async event => {
   if (!liveMode || sendButton.disabled || !sendForm.reportValidity()) return;
   const fields = sendForm.elements;
   const path = '/admin/servers/' + encodeURIComponent(fields.serverId.value) + '/peers';
-  const body = {deviceType:'iphone', phoneId:fields.phoneId.value, name:fields.profile.value.trim(), password:fields.password.disabled?undefined:fields.password.value};
+  const body = {deviceType:fields.deliveryType.value, phoneId:fields.phoneId.value, name:fields.profile.value.trim(), password:fields.password.disabled?undefined:fields.password.value};
   fields.password.value = '';
   sendButton.disabled = true;
   sendButton.textContent = 'Отправляем…';
@@ -930,7 +930,7 @@ function updateDeviceTypeCopy() {
   const form = document.querySelector('#device-form');
   const isRouter = form.elements.deviceType.value === 'router';
   issuePassword(form,activeDeviceServer);
-  const air = form.elements.deviceType.value === 'iphone';
+  const air = ['iphone','awg-iphone'].includes(form.elements.deviceType.value);
   document.querySelector('#phone-target').hidden = !air;
   phoneSelect.disabled = !air;
   form.elements.ownerName.closest('.form-row').hidden = air;
@@ -943,7 +943,9 @@ function updateDeviceTypeCopy() {
   subnetField.querySelector('input').required = isRouter;
   subnetField.querySelector('input').disabled = !isRouter;
   if (air) {
-    document.querySelector('#device-type-note').textContent = 'Профиль WireGuard появится при открытии НЕОСЬ. Закрытый ключ остаётся на телефоне.';
+    document.querySelector('#device-type-note').textContent = form.elements.deviceType.value === 'awg-iphone'
+      ? 'Отдельный профиль AmneziaWG 3.1. Обновите НЕОСЬ на iPhone и откройте «Профили». Сканировать QR не нужно.'
+      : 'Профиль WireGuard появится при открытии НЕОСЬ. Закрытый ключ остаётся на телефоне.';
     refreshPhones();
     return;
   }
@@ -978,7 +980,7 @@ async function refreshDeviceList() {
     const revokeAction = peer.status === 'active' || (peer.protocol === 'awg' && peer.status === 'pending')
       ? `<button class="text-action revoke-device" type="button" data-id="${escapeHtml(peer.id)}">Отозвать</button>`
       : '<span class="device-revoked">ОТОЗВАНО</span>';
-    const profileKind = peer.source === 'iphone' ? 'НЕОСЬ · ' + escapeHtml(peer.delivery?.label || 'iPhone') + (peer.status === 'active' ? (peer.delivery?.received ? ' · получен' : ' · ожидает получения') : '') : peer.protocol === 'awg' ? (peer.device_type === 'router' ? 'Keenetic · AmneziaWG' : 'QR · AmneziaWG') : peer.device_type === 'router' ? 'Keenetic · WireGuard' : peer.source === 'qr' ? 'QR-профиль' : 'профиль';
+    const profileKind = peer.source === 'iphone' ? (peer.protocol === 'awg' ? 'НЕОСЬ · AWG · ' : 'НЕОСЬ · WG · ') + escapeHtml(peer.delivery?.label || 'iPhone') + (peer.status === 'active' ? (peer.delivery?.received ? ' · получен' : ' · ожидает получения') : '') : peer.protocol === 'awg' ? (peer.device_type === 'router' ? 'Keenetic · AmneziaWG' : 'QR · AmneziaWG') : peer.device_type === 'router' ? 'Keenetic · WireGuard' : peer.source === 'qr' ? 'QR-профиль' : 'профиль';
     return `<div class="device-row"><div><strong>${escapeHtml(peer.name)}</strong><small>${escapeHtml(peer.address)} · ${profileKind} · ${peer.status === 'active' ? 'активен' : peer.status === 'pending' ? 'создание не завершено' : 'отозван'}</small><small class="peer-owner">${escapeHtml(ownerLine)}</small><small class="peer-connection ${peer.connection_state === 'recent' ? 'is-connected' : ''}">${escapeHtml(stateLabel[peer.connection_state] || stateLabel.unknown)}${escapeHtml(handshakeTime)}</small></div><div class="device-row-actions">${ownerAction}${revokeAction}</div></div>`;
   }).join('') : '<div class="device-empty">Профилей пока нет. Создайте первое устройство выше.</div>';
 }
