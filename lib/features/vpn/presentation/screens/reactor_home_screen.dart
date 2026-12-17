@@ -42,7 +42,10 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_syncPhone());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(VPNService.getStatus());
+      unawaited(_syncPhone());
+    }
   }
 
   Future<void> _syncPhone() async {

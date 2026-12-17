@@ -27,6 +27,16 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
     expect(progress(), 1);
+    final binding = tester.binding;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 20));
+    expect(progress(), 1);
+    expect(calls, 1);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(progress(), 1);
+    expect(calls, 2);
     online = false;
     await tester.pump(const Duration(seconds: 16));
     await tester.pump();
@@ -34,6 +44,6 @@ void main() {
     expect(progress(), 0);
     await tester.pumpWidget(scene(false));
     await tester.pump(const Duration(seconds: 20));
-    expect(calls, 2);
+    expect(calls, 3);
   });
 }

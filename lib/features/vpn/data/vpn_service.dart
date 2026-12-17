@@ -183,7 +183,9 @@ class VPNService {
       );
     }
 
-    if (_lastStatus == VPNStatus.connected) {
+    // Control Center may have stopped iOS while Flutter was suspended.
+    // Release the previous system profile even if the cached status is down.
+    if (Platform.isIOS || _lastStatus == VPNStatus.connected) {
       await _tunnel.stop();
       _publish(VPNStatus.disconnected);
     }
@@ -264,7 +266,9 @@ class VPNService {
 
   static Future<void> removeProfile() async {
     await _storage.delete(key: _pairs);
-    if (_lastStatus == VPNStatus.connected) await _tunnel.stop();
+    if (Platform.isIOS || _lastStatus == VPNStatus.connected) {
+      await _tunnel.stop();
+    }
     await _storage.delete(key: _profileKey);
     await _storage.delete(key: 'neos_saved_qr_v1');
     _publish(VPNStatus.disconnected);

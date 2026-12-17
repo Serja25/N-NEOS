@@ -85,10 +85,12 @@ class _SphereState extends State<ProtectionSphere>
     timer?.cancel();
     final id = ++epoch;
     final state = WidgetsBinding.instance.lifecycleState;
-    if (!visible ||
-        !widget.active ||
-        (state != null && state != AppLifecycleState.resumed)) {
+    if (!widget.active) {
       merge.reverse();
+      return;
+    }
+    // Opening the app switcher pauses probes without invalidating the last result.
+    if (!visible || (state != null && state != AppLifecycleState.resumed)) {
       return;
     }
     poll(id);
