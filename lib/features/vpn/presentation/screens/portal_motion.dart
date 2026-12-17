@@ -6,7 +6,14 @@ import 'package:neos/core/appearance.dart';
 class MotionPicker extends StatelessWidget {
   const MotionPicker({super.key});
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: appearance,
+    builder: (context, _, child) => _buildChoices(),
+  );
+
+  Widget _buildChoices() {
+    const selectedFill = Color(0xff9adfff);
+    const selectedInk = Color(0xff0a2432);
     Widget choices(
       List<(String, String)> labels,
       int selected,
@@ -18,6 +25,12 @@ class MotionPicker extends StatelessWidget {
           ChoiceChip(
             label: Text(tr(label.$1, label.$2)),
             selected: selected == i,
+            selectedColor: selectedFill,
+            checkmarkColor: selectedInk,
+            showCheckmark: true,
+            labelStyle: TextStyle(
+              color: selected == i ? selectedInk : Colors.white,
+            ),
             onSelected: (_) => pick(i),
           ),
       ],

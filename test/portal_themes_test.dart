@@ -77,4 +77,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+  testWidgets('MotionPicker refreshes selection while settings stay open', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({'neos.en': true});
+    await loadAppearance();
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: MotionPicker())),
+    );
+
+    ChoiceChip chip(String label) =>
+        tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label));
+
+    expect(chip('Classic').selected, isTrue);
+    expect(chip('Map').selected, isTrue);
+    expect(
+      find.descendant(
+        of: find.byTooltip('Black'),
+        matching: find.byIcon(Icons.check),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Spiral'));
+    await tester.pumpAndSettle();
+    expect(chip('Classic').selected, isFalse);
+    expect(chip('Spiral').selected, isTrue);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Stars'));
+    await tester.pumpAndSettle();
+    expect(chip('Map').selected, isFalse);
+    expect(chip('Stars').selected, isTrue);
+
+    await tester.tap(find.byTooltip('Ocean'));
+    await tester.pumpAndSettle();
+    expect(find.text('Background color · Ocean'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byTooltip('Ocean'),
+        matching: find.byIcon(Icons.check),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byTooltip('Black'),
+        matching: find.byIcon(Icons.check),
+      ),
+      findsNothing,
+    );
+  });
 }
