@@ -4,6 +4,8 @@ import 'package:neos/features/vpn/data/vpn_service.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:neos/features/vpn/data/phone_profiles.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neos/features/vpn/data/awg_profile.dart';
 
@@ -18,6 +20,19 @@ void main() {
     expect(data['parameters']['random_trailers'], 'true');
     expect(data['parameters']['rekey_after_time'], '100-120');
     expect(data['parameters']['jc'], '6');
+  });
+  test('Open Node delivery only with matching phone key', () async {
+    // Test-only X25519 pair and synthetic AWG data.
+    final fixture = jsonDecode(
+      '{"secret":"8Dk3+HFo2z4o1NjNK0GsDQ83IDg+O0m+19fP1jozlXY=","profile":{"id":"fixture","awg_box":"P+pKjISmsrB28XC1SIXWD0xSrTySXw5ioutX7A9uCzn6XWHjSujN+lQdA6NAP47UwdgzWFCFzTBBJiye4NNoql+PDzXwF663156LC8e86xg/YliOd9M+LXc/yRJpA49CgwOGw1s+jkUDkgqeWBRnQ0PHqgqXP8QvKlBoqaoKcJJT04VRPCTPNPrgqC+/TkHQaMS61ZeyA/zjvSDJxLqdyDmv9BS+JyFZHkmXw8sbI/rudqT+/25eDCWSH55Air2aHn5Ohw3qT/59NzBx9qGNWngFl22+AgcvrZlnpZahjnjHjgpOaF1jiHR8f2+ebA1/lhvpMbflWiaU8v0EL2ToildblauVPPoJLxj83k3IV6znJBpewqaGxSIRcWuQbuImPo9I57ILiVbxIzlWHMwBvXzRUarYl1pMJTJi3/PN59DGUUOcCtXtzymbdeqgv22alYdn7wv5QgJS+44ejD1u2TAnXwqqlOpP30t5YL0TkxOVearJk/tRVSF08lDktQgpeo/K6clu+TQjGu7rU/J4NcIPhrDTm+Bb3K9ROKDPFyNFaBPgf56sq9om0TNUIspeo6w+yp7tI2dT8HMr6YvjA4s3kcEWPITcxiWClXLDtUG6XIn/VqTjb9kKISrlaf5GX+vdtB51jkCdpdGaOgNzDOQea0LWY3U2aAMhE20etBuIgOOdPp3RY8w4HFQa3qmv8eXYNQM6kdPE+KLsqxXxvENTvapF+mCLJzwcdAaqa/j+ZMSz9TmMSSCazeRZyiXoRQKTYiQo3ZwE8NHX1pUfqjM4FhzVvUN7WE5bAQkMmO3jW+cxdi500Cyog858aLcKXTEYALSSj6VNy59gmeun2BBjIS7EYW3ZeS6m/m73fG6+dBjarD7JUac0m/cavEU8NMbKd+hNIU/Ansf5hhYOUCCJVi8NLNWc4LYeS/kJsv/xISXPD96Yio7+B3GOgdP0yWDYapb1uqwJBrnhdVubn+mfbYV6hDzgtXkp6vW8TWcP1vLucx0oilOmIrZtR/v8WtKpHSomyRgTD2wfqOnxVGRR2fu0XCWiTCXw3Caju2wopfq0nPtDcv/UuLO6b4B71AXEQQZ3+S8C62MugHZYWefG0x563nYhNF1M5um5acHh7i2QIuquvazDk/dnTTvXBvs=","endpoint":"192.0.2.1:5858","address":"10.8.1.3","server_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}}',
+    );
+    final p = fixture['profile'] as Map<String, dynamic>;
+    final client = await PhoneProfiles.openAwg(p, fixture['secret']);
+    expect(client['port'], 5858);
+    await expectLater(
+      PhoneProfiles.openAwg(p, base64Encode(List.filled(32, 42))),
+      throwsA(anything),
+    );
   });
   test('Standalone AWG without WG or QR pairing', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
