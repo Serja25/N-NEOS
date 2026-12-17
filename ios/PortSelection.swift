@@ -32,7 +32,7 @@ struct PortSelection {
     }
     guard let rx = number("rx_bytes="), let tx = number("tx_bytes=") else { return false }
     // A blocked initiation may not increment transport byte counters.
-    if rx == 0 && number("last_handshake_time_sec") == 0 && (number("persistent_keepalive_interval") ?? 0) > 0 {
+    if rx == 0 && number("last_handshake_time_sec=") == 0 && (number("persistent_keepalive_interval=") ?? 0) > 0 {
       if initialAttempt == nil { initialAttempt = now }
       if let start = initialAttempt, now - start >= delay {
         initialAttempt = nil
