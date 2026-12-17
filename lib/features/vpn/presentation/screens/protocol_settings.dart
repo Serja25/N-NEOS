@@ -46,7 +46,7 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
         final ok = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: Text(tr('Отвязать AmneziaWG?', 'Unlink AmneziaWG?')),
+            title: Text(tr('Отвязать AWG?', 'Unlink AWG?')),
             content: Text(
               tr(
                 'Для повторной привязки понадобится QR-код. Профиль WireGuard сохранится.',
@@ -90,8 +90,8 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
       if (mounted) {
         setState(
           () => error = tr(
-            'Не удалось сохранить. Нужен мобильный QR AmneziaWG 3.1 от того же сервера НЕОСЬ.',
-            'Cannot save. Use the NEOS mobile AmneziaWG 3.1 QR for the same server.',
+            'Не удалось сохранить. Нужен мобильный QR AWG 3.1 от того же сервера НЕОСЬ.',
+            'Cannot save. Use the NEOS mobile AWG 3.1 QR for the same server.',
           ),
         );
       }
@@ -118,8 +118,8 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
         else if (mode == 'standalone')
           Text(
             tr(
-              'AmneziaWG · отдельный профиль. Для смены откройте «Профили».',
-              'AmneziaWG only. Open Profiles to switch.',
+              'AWG · отдельный профиль. Для смены откройте «Профили».',
+              'AWG only. Open Profiles to switch.',
             ),
           )
         else if (mode == 'missing')
@@ -146,15 +146,15 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
             const SizedBox(height: 8),
             Text(
               tr(
-                'Авто начинает с WireGuard и при потере связи пробует AmneziaWG. Изменения применятся при следующем подключении.',
-                'Auto starts with WireGuard and tries AmneziaWG if the connection fails. Changes apply on reconnect.',
+                'Авто начинает с WireGuard и при потере связи пробует AWG. Изменения применятся при следующем подключении.',
+                'Auto starts with WireGuard and tries AWG if the connection fails. Changes apply on reconnect.',
               ),
             ),
           ] else
             Text(
               tr(
-                'Добавьте второй QR-код для автоматического переключения между WireGuard и AmneziaWG.',
-                'Add a second QR code for automatic WireGuard and AmneziaWG switching.',
+                'Добавьте второй QR-код для автоматического переключения между WireGuard и AWG.',
+                'Add a second QR code for automatic WireGuard and AWG switching.',
               ),
             ),
           TextButton.icon(
@@ -162,14 +162,14 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
             icon: const Icon(Icons.qr_code_scanner),
             label: Text(
               paired
-                  ? tr('Заменить QR AmneziaWG', 'Replace AmneziaWG QR')
-                  : tr('Добавить QR AmneziaWG', 'Add AmneziaWG QR'),
+                  ? tr('Заменить QR AWG', 'Replace AWG QR')
+                  : tr('Добавить QR AWG', 'Add AWG QR'),
             ),
           ),
           if (paired)
             TextButton(
               onPressed: busy ? null : () => change('remove'),
-              child: Text(tr('Отвязать AmneziaWG', 'Unlink AmneziaWG')),
+              child: Text(tr('Отвязать AWG', 'Unlink AWG')),
             ),
         ],
         if (error != null)

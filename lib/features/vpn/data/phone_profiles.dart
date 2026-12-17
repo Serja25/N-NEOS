@@ -192,10 +192,10 @@ class PhoneProfiles extends ChangeNotifier {
       if (initial) await _storage.delete(key: _pendingKey);
       message = qrProfile == null
           ? tr(
-              'iPhone привязан. Теперь администратор может отправить профиль.',
-              'iPhone paired. Your administrator can now send a profile.',
+              'Приложение привязано. Теперь администратор может отправить профиль.',
+              'App linked. Your administrator can now send a profile.',
             )
-          : tr('iPhone привязан.', 'iPhone paired.');
+          : tr('Приложение привязано.', 'App linked.');
       return true;
     } on DioException catch (error) {
       final status = error.response?.statusCode;
@@ -204,7 +204,11 @@ class PhoneProfiles extends ChangeNotifier {
         _vault = null;
       }
       message = switch (status) {
-        400 => tr('Проверьте почту и QR-код.', 'Check email and QR code.'),
+        400 when qrProfile != null => tr(
+          'Проверьте почту и QR-код.',
+          'Check email and QR code.',
+        ),
+        400 => tr('Проверьте электронную почту.', 'Check the email address.'),
         401 => tr(
           'Привязка отключена. Введите почту повторно.',
           'Pairing disabled. Enter email again.',

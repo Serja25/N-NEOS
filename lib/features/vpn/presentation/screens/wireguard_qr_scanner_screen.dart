@@ -121,9 +121,9 @@ class _WireGuardQrScannerScreenState extends State<WireGuardQrScannerScreen> {
                   Text(
                     tr(
                       widget.awg
-                          ? 'Отсканируйте мобильный QR-код AmneziaWG из панели НЕОСЬ.'
+                          ? 'Отсканируйте мобильный QR-код AWG из панели НЕОСЬ.'
                           : 'Наведите камеру на WireGuard QR-код,\nсозданный в панели администратора.',
-                      widget.awg ? 'Scan your NEOS mobile AmneziaWG QR code.' : 'Point the camera at the WireGuard QR code from your administrator.',
+                      widget.awg ? 'Scan your NEOS mobile AWG QR code.' : 'Point the camera at the WireGuard QR code from your administrator.',
                     ),
                     textAlign: TextAlign.center,
                     style: TextStyle(

@@ -6,6 +6,7 @@
 // tree, read text, and verify that the values of widget properties are correct.
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:neos/app.dart';
@@ -15,6 +16,7 @@ import 'package:neos/core/appearance.dart';
 void main() {
   testWidgets('App loads smoke test', (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
     // Build our app and trigger a frame.
     await tester.pumpWidget(const App());
     await tester.runAsync(() => GoogleFonts.pendingFonts());
@@ -34,23 +36,39 @@ void main() {
     }
 
     await tap(find.byKey(const Key('settings')));
+    await tap(find.text('Веб-панель'));
+    expect(find.byType(TextFormField), findsOneWidget);
+    expect(find.text('Код привязки'), findsNothing);
+    await tap(find.text(' Настройки'));
+    await tap(find.text('Язык'));
     await tap(find.text('English'));
-    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Done'), findsOneWidget);
+    await tap(find.text('Interface colors'));
     await tap(find.text('Amber'));
     expect(palette, 3);
-    await tap(find.text('Full reset'));
+    await tap(find.text(' Settings'));
+    await tap(find.text('VPN profiles'));
+    await tap(find.byKey(const Key('reset-profiles')));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Reset НЕОСЬ?'), findsOneWidget);
     await tap(find.text('Cancel'));
     expect(palette, 3);
     expect(find.text('PROFILES'), findsOneWidget);
     await tap(find.byKey(const Key('settings')));
+    await tester.scrollUntilVisible(
+      find.text('Language'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tap(find.text('Language'));
     await tap(find.text('Русский'));
-    await tap(find.byIcon(Icons.close).last);
+    await tap(find.text('Готово'));
     await tester.tap(find.byKey(const Key('portal')));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Привязка по почте'), findsOneWidget);
     expect(find.byType(TextFormField), findsOneWidget);
-    expect(find.text('Привязать iPhone'), findsOneWidget);
+    expect(find.text('Привязать'), findsOneWidget);
     expect(find.text('Сканировать QR-код'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();

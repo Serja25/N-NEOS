@@ -36,7 +36,9 @@ class ProtectionSphere extends StatefulWidget {
     required this.first,
     required this.second,
     this.probe = _reachable,
+    this.onReachability,
   });
+  final ValueChanged<bool>? onReachability;
   final bool active;
   final Animation<double> clock;
   final Color first, second;
@@ -101,6 +103,7 @@ class _SphereState extends State<ProtectionSphere>
     if (id != epoch) {
       return;
     }
+    widget.onReachability?.call(ok);
     if (ok) {
       merge.forward();
     } else {

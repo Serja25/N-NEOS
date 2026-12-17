@@ -1,12 +1,13 @@
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 
-import 'protocol_settings.dart';
+import 'apple_settings.dart';
+import 'island_comets.dart';
 import 'portal_game.dart';
+import 'mini_games.dart';
 import 'portal_motion.dart';
 import 'protection_sphere.dart';
 
-import 'package:neos/core/theme/portal_themes.dart';
 import 'package:neos/core/appearance.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -25,7 +26,7 @@ import '../../data/phone_profiles.dart';
 import 'phone_profiles_screen.dart';
 import '../bloc/vpn_bloc.dart';
 import 'reactor_painters.dart';
-import 'server_map_screen.dart';
+
 import 'wireguard_qr_scanner_screen.dart';
 
 /// Главный экран НЕОСЬ с энергетическим порталом и голографической картой
@@ -38,6 +39,7 @@ class ReactorHomeScreen extends StatefulWidget {
 
 class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
+  final _onlineIsland = ValueNotifier(false);
   var _inbox = PhoneProfiles();
 
   @override
@@ -67,10 +69,12 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
   Future<void> _openProfiles() async {
     unawaited(_syncPhone());
-    final result = await Navigator.of(context).push<String>(
+    final result = await Navigator.of(context).push<Object>(
       MaterialPageRoute(builder: (_) => PhoneProfilesScreen(inbox: _inbox)),
     );
-    if (!mounted || result == null) return;
+    if (!mounted) return;
+    if (result == ProfileMenuAction.reset) return _reset();
+    if (result is! String) return;
     final state = context.read<VPNBloc>().state;
     if (state.isConnected || state.isConnecting) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -155,6 +159,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _onlineIsland.dispose();
     _reactorController.dispose();
     _pulseController.dispose();
     _particleController.dispose();
@@ -251,6 +256,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       builder: (_, rev, child) => BlocListener<VPNBloc, VPNState>(
         listenWhen: (old, next) => old.status != next.status,
         listener: (context, state) {
+          if (!state.isConnected) {
+            _onlineIsland.value = false;
+          }
           if (state.isConnected && !_showConnectionConfirmed) {
             _showConnectionSuccess();
           }
@@ -306,7 +314,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                                   horizontal: 16,
                                   vertical: 6,
                                 ),
-                                child: PortalGame(),
+                                child: MiniGames(),
                               ),
                             ),
                           ],
@@ -332,6 +340,17 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                 ),
                 IgnorePointer(child: _buildConnectionWave(neos)),
               ],
+              if (defaultTargetPlatform == TargetPlatform.iOS)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: IslandComets(
+                    online: _onlineIsland,
+                    first: neos.iceBlue,
+                    second: neos.electricPurple,
+                  ),
+                ),
               if (_resetting)
                 const Positioned.fill(
                   child: ModalBarrier(
@@ -402,11 +421,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
   Widget _buildHolographicMap(NeosTheme neos) {
     return Positioned.fill(
-      child: GestureDetector(
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const ServerMapScreen()),
-        ),
+      child: IgnorePointer(
         child: ClipRect(
           child: CustomPaint(
             painter: HolographicMapPainter(
@@ -434,6 +449,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
             child: IgnorePointer(
               child: ProtectionSphere(
                 active: vpn.isConnected,
+                onReachability: (ok) => _onlineIsland.value = ok,
                 clock: _reactorController,
                 first: neos.iceBlue,
                 second: neos.electricPurple,
@@ -937,83 +953,15 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
   bool _resetting = false;
   Future<void> _settings() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xff101119),
-      useSafeArea: true,
-      builder: (sheet) => ValueListenableBuilder<int>(
-        valueListenable: appearance,
-        builder: (_, rev, child) => SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        tr('Настройки', 'Settings'),
-                        style: const TextStyle(
-                          fontSize: 23,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.pop(sheet),
-                      icon: const Icon(Icons.close),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                if (defaultTargetPlatform == TargetPlatform.iOS)
-                  const ProtocolSettings(),
-                Text(tr('Язык', 'Language')),
-                const SizedBox(height: 8),
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('Русский')),
-                    ButtonSegment(value: true, label: Text('English')),
-                  ],
-                  selected: {english},
-                  onSelectionChanged: (v) => changeAppearance(en: v.first),
-                ),
-                const SizedBox(height: 24),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(tr('Игровой режим', 'Game mode')),
-                  subtitle: Text(
-                    tr('Змейка под порталом', 'Snake below the portal'),
-                  ),
-                  value: gameMode,
-                  onChanged: (v) => changeAppearance(game: v),
-                ),
-                const MotionPicker(),
-                Text(tr('Тема оформления', 'Appearance theme')),
-                const SizedBox(height: 12),
-                PortalThemes(key: ValueKey(rev)),
-                const SizedBox(height: 16),
-                const Divider(),
-                TextButton.icon(
-                  onPressed: () {
-                    Navigator.pop(sheet);
-                    _reset();
-                  },
-                  icon: const Icon(Icons.delete_outline),
-                  label: Text(tr('Полный сброс', 'Full reset')),
-                  style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xffff7588),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+    final profiles = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => AppleSettings(inbox: _inbox),
       ),
     );
+    if (mounted && profiles == true) {
+      await _openProfiles();
+    }
   }
 
   Future<void> _reset() async {
@@ -1073,6 +1021,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       english = false;
       palette = 0;
       gameMode = true;
+      selectedGame = 0;
       portalMotion = skyMotion = skyColor = 0;
       appearance.value++;
       if (mounted) {

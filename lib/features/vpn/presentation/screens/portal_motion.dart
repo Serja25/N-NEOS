@@ -35,15 +35,7 @@ class MotionPicker extends StatelessWidget {
           ),
       ],
     );
-    final names = [
-      tr('Чёрный', 'Black'),
-      tr('Океан', 'Ocean'),
-      tr('Слива', 'Plum'),
-      tr('Хвоя', 'Pine'),
-      tr('Вишня', 'Cherry'),
-      tr('Графит', 'Graphite'),
-      tr('Бронза', 'Bronze'),
-    ];
+    final names = [for (final entry in skyNames) tr(entry.$1, entry.$2)];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

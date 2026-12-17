@@ -3,11 +3,26 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 final appearance = ValueNotifier(0);
 bool gameMode = true;
+int selectedGame = 0;
+const gameNames = [
+  ('Змейка', 'Snake'),
+  ('Найди пару', 'Pairs'),
+  ('Погаси свет', 'Lights out'),
+];
 bool english = false;
 int palette = 0;
 int portalMotion = 0;
 int skyMotion = 0;
 int skyColor = 0;
+const skyNames = [
+  ('Чёрный', 'Black'),
+  ('Океан', 'Ocean'),
+  ('Слива', 'Plum'),
+  ('Хвоя', 'Pine'),
+  ('Вишня', 'Cherry'),
+  ('Графит', 'Graphite'),
+  ('Бронза', 'Bronze'),
+];
 const skies = [
   Color(0xff000000),
   Color(0xff102959),
@@ -49,6 +64,10 @@ Future<void> loadAppearance() async {
   portalMotion = (p.getInt('neos.motion') ?? 0).clamp(0, motions.length - 1);
   skyMotion = (p.getInt('neos.sky') ?? 0).clamp(0, backdrops.length - 1);
   skyColor = (p.getInt('neos.bg') ?? 0).clamp(0, skies.length - 1);
+  selectedGame = (p.getInt('neos.selectedGame') ?? 0).clamp(
+    0,
+    gameNames.length - 1,
+  );
   gameMode = p.getBool('neos.game') ?? true;
   english = p.getBool('neos.en') ?? false;
   palette = (p.getInt('neos.color') ?? 0).clamp(0, palettes.length - 1);
@@ -58,6 +77,7 @@ Future<void> changeAppearance({
   bool? en,
   int? color,
   bool? game,
+  int? gameIndex,
   int? motion,
   int? sky,
   int? bg,
@@ -74,6 +94,10 @@ Future<void> changeAppearance({
   if (bg != null) {
     await p.setInt('neos.bg', bg);
     skyColor = bg;
+  }
+  if (gameIndex != null) {
+    await p.setInt('neos.selectedGame', gameIndex);
+    selectedGame = gameIndex;
   }
   if (game != null) {
     await p.setBool('neos.game', game);
