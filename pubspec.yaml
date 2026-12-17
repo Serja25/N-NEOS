@@ -78,6 +78,11 @@ dependencies:
   pointycastle: ^3.9.0
   encrypt: ^5.0.3
 
+# Keep the pre-JNI Android implementation: the newer backend could not
+# initialize in the tested Android release build, so settings did not save.
+dependency_overrides:
+  shared_preferences_android: 2.4.7
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
