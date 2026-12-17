@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart'
 import 'protocol_settings.dart';
 import 'portal_game.dart';
 import 'portal_motion.dart';
+import 'protection_sphere.dart';
 
 import 'package:neos/core/theme/portal_themes.dart';
 import 'package:neos/core/appearance.dart';
@@ -426,6 +427,16 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       child: Stack(
         alignment: Alignment.center,
         children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ProtectionSphere(
+                active: vpn.isConnected,
+                clock: _reactorController,
+                first: neos.iceBlue,
+                second: neos.electricPurple,
+              ),
+            ),
+          ),
           IgnorePointer(
             child: gameMode || portalMotion != 0
                 ? FittedBox(

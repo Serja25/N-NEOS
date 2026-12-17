@@ -58,6 +58,54 @@ def patch_host(text):
       options["neosMode"] = mode as NSString
     }
     if let preshared = args["presharedKey"]""")
+    # Only an explicit up may enable our profile. A late start must never
+    # reclaim the VPN after down or a switch in iOS Settings.
+    text = text.replace("  private func up(", "  private var requestID = 0\n\n  private func up(")
+    text = text.replace("    loadManager { [weak self] manager, error in", """    requestID += 1
+    let token = requestID
+    loadManager { [weak self] manager, error in
+      guard self?.requestID == token else { result(false); return }""")
+    text = text.replace("    manager.isEnabled = true", """    manager.onDemandRules = nil
+    manager.isOnDemandEnabled = false
+    manager.isEnabled = true""")
+    text = text.replace("        self.stop(manager.connection) {", """        guard self.requestID == token else { result(false); return }
+        self.stop(manager.connection) {
+          guard self.requestID == token, manager.isEnabled,
+                manager.connection.status == .disconnected else {
+            result(false)
+            return
+          }""")
+    text = text.replace("            if reached {", """            guard self.requestID == token else { result(false); return }
+            if reached {""")
+    text = remove_region(text, "  private func down(", "  private func stop(")
+    text = text.replace("  private func stop(", """  private func down(_ result: @escaping FlutterResult) {
+    requestID += 1
+    let token = requestID
+    loadManager { [weak self] manager, error in
+      if let error = error { result(FlutterError(code: "load", message: error.localizedDescription, details: nil)); return }
+      guard let self = self, let manager = manager, self.requestID == token else {
+        result(true)
+        return
+      }
+      self.stop(manager.connection) {
+        guard self.requestID == token else { result(true); return }
+        guard manager.connection.status == .disconnected || manager.connection.status == .invalid else {
+          result(FlutterError(code: "stop_timeout", message: "VPN stop timed out", details: nil))
+          return
+        }
+        guard manager.isEnabled || manager.isOnDemandEnabled else { result(true); return }
+        manager.isOnDemandEnabled = false
+        manager.onDemandRules = nil
+        manager.isEnabled = false
+        manager.saveToPreferences { error in
+          if let error = error { self.fail(result, error); return }
+          result(true)
+        }
+      }
+    }
+  }
+
+  private func stop(""")
     return text.replace("    proto.serverAddress = name",
                         "    proto.serverAddress = name\n    proto.disconnectOnSleep = false")
 
@@ -103,7 +151,8 @@ def check_sources(host, provider):
     if any(value in host + provider.replace("self.cancelTunnelWithError(reason)", "") for value in forbidden):
         raise SystemExit("VPN is still coupled to the application lifecycle.")
     if not all(value in host for value in (
-        'options["neosAwg"]',
+        'options["neosAwg"]', "manager.isEnabled = false", "manager.isOnDemandEnabled = false",
+        "let token = requestID", "guard self.requestID == token, manager.isEnabled",
         "proto.disconnectOnSleep = false", 'case "down":', "self.stop(manager.connection)",
         "connection.stopVPNTunnel()", "connection.startVPNTunnel(options: options)",
     )) or not all(value in provider for value in (
