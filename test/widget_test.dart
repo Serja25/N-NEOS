@@ -27,9 +27,17 @@ void main() {
     // Let the start animations run without waiting for the looping portal.
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('АКТИВИРОВАТЬ ЗАЩИТУ'), findsNothing);
-    expect(find.text('ПРОФИЛИ'), findsOneWidget);
+    expect(find.text('ПРОФИЛИ'), findsNothing);
     Future<void> tap(Finder item) async {
-      await tester.ensureVisible(item);
+      if (item.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          item,
+          180,
+          scrollable: find.byType(Scrollable).first,
+        );
+      }
+      await Scrollable.ensureVisible(tester.element(item), alignment: 0.5);
+      await tester.pump();
       await tester.tap(item);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
@@ -53,22 +61,19 @@ void main() {
     expect(find.text('Reset НЕОСЬ?'), findsOneWidget);
     await tap(find.text('Cancel'));
     expect(palette, 3);
-    expect(find.text('PROFILES'), findsOneWidget);
-    await tap(find.byKey(const Key('settings')));
-    await tester.scrollUntilVisible(
-      find.text('Language'),
-      180,
-      scrollable: find.byType(Scrollable).first,
+    expect(find.text('PROFILES'), findsNothing);
+    await Scrollable.ensureVisible(
+      tester.element(find.text('Scan QR code')),
+      alignment: 0.5,
     );
+    expect(find.text('Scan QR code'), findsOneWidget);
     await tap(find.text('Language'));
     await tap(find.text('Русский'));
     await tap(find.text('Готово'));
     await tester.tap(find.byKey(const Key('portal')));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Привязка по почте'), findsOneWidget);
-    expect(find.byType(TextFormField), findsOneWidget);
-    expect(find.text('Привязать'), findsOneWidget);
+    expect(find.text('Настройки'), findsOneWidget);
     expect(find.text('Сканировать QR-код'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();

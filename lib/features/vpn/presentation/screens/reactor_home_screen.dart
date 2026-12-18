@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:io' show InternetAddress;
 
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -60,7 +61,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           content: Text(tr('Доступны профили НЕОСЬ', 'New НЕОСЬ profiles')),
           action: SnackBarAction(
             label: tr('Открыть', 'Open'),
-            onPressed: _openProfiles,
+            onPressed: _settings,
           ),
         ),
       );
@@ -89,7 +90,6 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       );
       return;
     }
-    if (result == 'scan') return _scanServerProfile();
     try {
       final server = await VPNService.importProfile(result, fromPanel: true);
       if (!mounted) return;
@@ -174,7 +174,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       context.read<VPNBloc>().add(VPNDisconnect());
     } else if (!state.isConnecting) {
       if (state.selectedServer == null) {
-        _openProfiles();
+        _settings();
       } else {
         _triggerConnectionAnimation();
         context.read<VPNBloc>().add(VPNConnect());
@@ -183,23 +183,104 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   }
 
   Future<void> _scanServerProfile() async {
-    final profile = await Navigator.of(context).push<String>(
-      MaterialPageRoute<String>(
+    final bloc = context.read<VPNBloc>();
+    if (bloc.state.isConnected || bloc.state.isConnecting) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('Сначала отключите VPN.', 'Disconnect VPN first.')),
+        ),
+      );
+      return;
+    }
+    final scanned = await Navigator.of(context).push<VpnQrProfile>(
+      MaterialPageRoute<VpnQrProfile>(
         builder: (_) => const WireGuardQrScannerScreen(),
       ),
     );
-    if (!mounted || profile == null) return;
+    if (!mounted ||
+        scanned == null ||
+        bloc.state.isConnected ||
+        bloc.state.isConnecting)
+      return;
 
     try {
-      PhoneProfiles.qrReceipt(profile);
-      _inbox.message = null;
-      final accepted = await Navigator.of(context).push<bool>(
-        MaterialPageRoute<bool>(
-          builder: (_) =>
-              PhoneProfilesScreen(inbox: _inbox, qrProfile: profile),
-        ),
-      );
-      if (!mounted || accepted != true) return;
+      final profile = scanned.profile;
+      if (scanned.awg) {
+        if (defaultTargetPlatform != TargetPlatform.iOS) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                tr(
+                  'QR распознан: AWG. Подключение AWG доступно на iOS.',
+                  'AWG QR recognized. AWG connections are supported on iOS.',
+                ),
+              ),
+            ),
+          );
+          return;
+        }
+        final mode = await VPNService.protocolMode();
+        if (!mounted) return;
+        final canPair =
+            mode != 'missing' &&
+            mode != 'standalone' &&
+            !scanned.raw.startsWith('NEOS-AWG-1:');
+        final choice = await showDialog<String>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(tr('QR-код AWG', 'AWG QR code')),
+            content: Text(
+              tr(
+                'Добавьте отдельный профиль или привяжите AWG к текущему WG того же сервера.',
+                'Add a standalone profile or pair AWG with the current WG profile for the same server.',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('Отмена', 'Cancel')),
+              ),
+              if (canPair)
+                TextButton(
+                  onPressed: () => Navigator.pop(context, 'pair'),
+                  child: Text(tr('Привязать к WG', 'Pair with WG')),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, 'standalone'),
+                child: Text(tr('Отдельный профиль', 'Standalone profile')),
+              ),
+            ],
+          ),
+        );
+        if (!mounted ||
+            choice == null ||
+            bloc.state.isConnected ||
+            bloc.state.isConnecting)
+          return;
+        if (choice == 'pair') {
+          await VPNService.setProtocol('auto', qr: scanned.raw);
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(tr('AWG привязан к WG.', 'AWG paired with WG.')),
+            ),
+          );
+          return;
+        }
+      } else {
+        _inbox.message = null;
+        final accepted = await Navigator.of(context).push<bool>(
+          MaterialPageRoute<bool>(
+            builder: (_) =>
+                PhoneProfilesScreen(inbox: _inbox, qrProfile: profile),
+          ),
+        );
+        if (!mounted ||
+            accepted != true ||
+            bloc.state.isConnected ||
+            bloc.state.isConnecting)
+          return;
+      }
       final server = await VPNService.importProfile(profile);
       if (!mounted) return;
       context.read<VPNBloc>().add(VPNProfileImported(server));
@@ -760,25 +841,12 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         0,
       ),
       child: BlocBuilder<VPNBloc, VPNState>(
-        builder: (context, state) => Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            // Статус защиты
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: _buildStatusIndicator(state, neos),
-              ),
-            ),
-
-            // Текущий сервер
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: _buildServerSelector(state, neos),
-              ),
-            ),
-          ],
+        builder: (context, state) => Align(
+          alignment: Alignment.centerLeft,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: _buildStatusIndicator(state, neos),
+          ),
         ),
       ),
     );
@@ -806,6 +874,15 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       statusSubtext = tr('IP АДРЕС ВИДЕН В СЕТИ', 'IP ADDRESS VISIBLE');
     }
 
+    final server = isOnline
+        ? state.currentServer ?? state.selectedServer
+        : null;
+    final countryCode = server?.country.trim() ?? '';
+    final countryName = countryCode.isEmpty
+        ? ''
+        : server?.countryName.trim() ?? '';
+    final endpoint = server?.endpoint.trim() ?? '';
+    final endpointHost = Uri.tryParse('vpn://$endpoint')?.host ?? '';
     return AnimatedContainer(
       duration: const Duration(milliseconds: 500),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -856,6 +933,15 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (isOnline)
+                Text(
+                  countryCode.isEmpty
+                      ? tr('СТРАНА НЕИЗВЕСТНА', 'COUNTRY UNKNOWN')
+                      : (countryName.isEmpty
+                            ? countryCode
+                            : '$countryName · $countryCode'),
+                  style: TextStyle(color: neos.coldSilver, fontSize: 11),
+                ),
               Text(
                 statusText,
                 style: TextStyle(
@@ -867,7 +953,14 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                 ),
               ),
               Text(
-                statusSubtext,
+                endpointHost.isEmpty
+                    ? statusSubtext
+                    : InternetAddress.tryParse(endpointHost) != null
+                    ? tr(
+                        'IP сервера: $endpointHost',
+                        'Server IP: $endpointHost',
+                      )
+                    : tr('Сервер: $endpointHost', 'Server: $endpointHost'),
                 style: TextStyle(
                   color: neos.coldSilverMuted,
                   fontSize: 8,
@@ -882,86 +975,20 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     );
   }
 
-  Widget _buildServerSelector(VPNState state, NeosTheme neos) {
-    final server = state.isConnected
-        ? state.currentServer ?? state.selectedServer
-        : state.selectedServer;
-
-    return GestureDetector(
-      onTap: _openProfiles,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.08),
-            width: 1,
-          ),
-          gradient: LinearGradient(
-            colors: [
-              neos.graphite900.withValues(alpha: 0.95),
-              neos.voidBlack.withValues(alpha: 0.95),
-            ],
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (server != null) ...[
-              Text('☰', style: const TextStyle(fontSize: 18)),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  server.endpoint.isEmpty ? server.name : server.endpoint,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: neos.coldSilver,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: 'SpaceGrotesk',
-                  ),
-                ),
-              ),
-            ] else ...[
-              Icon(Icons.location_on_outlined, color: neos.iceBlue, size: 18),
-              const SizedBox(width: 8),
-              Text(
-                tr('ПРОФИЛИ', 'PROFILES'),
-                style: TextStyle(
-                  color: neos.iceBlue,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: 'SpaceGrotesk',
-                ),
-              ),
-            ],
-            const SizedBox(width: 8),
-            Icon(
-              Icons.chevron_right_rounded,
-              color: neos.coldSilverMuted,
-              size: 18,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   // MARK: - Bottom Panel
 
   bool _resetting = false;
   Future<void> _settings() async {
-    final profiles = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
         fullscreenDialog: true,
-        builder: (_) => AppleSettings(inbox: _inbox),
+        builder: (_) => AppleSettings(
+          inbox: _inbox,
+          onProfiles: _openProfiles,
+          onScan: _scanServerProfile,
+        ),
       ),
     );
-    if (mounted && profiles == true) {
-      await _openProfiles();
-    }
   }
 
   Future<void> _reset() async {
@@ -1131,7 +1158,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           TextButton(
             onPressed: () {
               if (state.selectedServer == null) {
-                _openProfiles();
+                _settings();
               } else {
                 context.read<VPNBloc>().add(VPNConnect());
               }

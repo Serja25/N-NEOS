@@ -3,16 +3,38 @@ import 'package:neos/core/appearance.dart';
 import 'dart:async';
 
 import 'package:flutter_animate/flutter_animate.dart';
-import 'package:flutter_wireguard_tunnel/flutter_wireguard_tunnel.dart';
+
+import '../../data/awg_profile.dart';
+import '../../data/phone_profiles.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../../core/theme/app_theme.dart';
 
-/// Scanner for WireGuard QR profiles issued by the НЕОСЬ admin panel.
+/// An imported QR retains the original payload for optional AWG pairing.
+typedef VpnQrProfile = ({String raw, String profile, bool awg});
+
+VpnQrProfile parseVpnQrProfile(String value) {
+  final raw = value.trim();
+  if (raw.startsWith(AwgProfile.prefix)) {
+    AwgProfile.readStandalone(raw);
+    return (raw: raw, profile: raw, awg: true);
+  }
+  if (RegExp(
+    r'^\s*\[Interface\]\s*$',
+    multiLine: true,
+    caseSensitive: false,
+  ).hasMatch(raw)) {
+    PhoneProfiles.qrReceipt(raw);
+    return (raw: raw, profile: raw, awg: false);
+  }
+  return (raw: raw, profile: AwgProfile.standaloneFromQr(raw), awg: true);
+}
+
+/// Scanner for WireGuard and AmneziaWG profiles.
 class WireGuardQrScannerScreen extends StatefulWidget {
-  final bool awg;
-  const WireGuardQrScannerScreen({super.key, this.awg = false});
+  const WireGuardQrScannerScreen({super.key});
 
   @override
   State<WireGuardQrScannerScreen> createState() =>
@@ -24,6 +46,7 @@ class _WireGuardQrScannerScreenState extends State<WireGuardQrScannerScreen> {
     formats: const [BarcodeFormat.qrCode],
   );
   bool _handled = false;
+  bool _retrying = false;
 
   @override
   void dispose() {
@@ -32,7 +55,7 @@ class _WireGuardQrScannerScreenState extends State<WireGuardQrScannerScreen> {
   }
 
   void _onDetect(BarcodeCapture capture) {
-    if (_handled) return;
+    if (_handled || _retrying) return;
     String? value;
     for (final barcode in capture.barcodes) {
       final rawValue = barcode.rawValue;
@@ -44,28 +67,27 @@ class _WireGuardQrScannerScreenState extends State<WireGuardQrScannerScreen> {
     if (value == null || value.trim().isEmpty) return;
 
     try {
-      if (!widget.awg) {
-        WireGuardConfig.parse(value);
-      }
+      final profile = parseVpnQrProfile(value);
       _handled = true;
-      Navigator.of(context).pop(value.trim());
+      Navigator.of(context).pop(profile);
     } catch (_) {
+      _retrying = true;
       unawaited(_controller.stop());
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
             content: Text(
-              tr(
-                'Это не QR-код конфигурации WireGuard.',
-                'Invalid WireGuard QR code.',
-              ),
+              tr('Неверный QR-код WG или AWG.', 'Invalid WG or AWG QR code.'),
             ),
             behavior: SnackBarBehavior.floating,
           ),
         );
       Future<void>.delayed(const Duration(milliseconds: 900), () {
-        if (mounted && !_handled) unawaited(_controller.start());
+        if (mounted && !_handled) {
+          _retrying = false;
+          unawaited(_controller.start());
+        }
       });
     }
   }
@@ -120,10 +142,8 @@ class _WireGuardQrScannerScreenState extends State<WireGuardQrScannerScreen> {
                   const SizedBox(height: 10),
                   Text(
                     tr(
-                      widget.awg
-                          ? 'Отсканируйте мобильный QR-код AWG из панели НЕОСЬ.'
-                          : 'Наведите камеру на WireGuard QR-код,\nсозданный в панели администратора.',
-                      widget.awg ? 'Scan your NEOS mobile AWG QR code.' : 'Point the camera at the WireGuard QR code from your administrator.',
+                      'Наведите камеру на QR-код WG или AWG.',
+                      'Point the camera at a WG or AWG QR code.',
                     ),
                     textAlign: TextAlign.center,
                     style: TextStyle(

@@ -15,8 +15,15 @@ const _secondary = Color(0xffa4a4ab);
 const _panel = Color(0xff1c1c1e);
 
 class AppleSettings extends StatelessWidget {
-  const AppleSettings({super.key, required this.inbox});
+  const AppleSettings({
+    super.key,
+    required this.inbox,
+    required this.onProfiles,
+    required this.onScan,
+  });
   final PhoneProfiles inbox;
+  final VoidCallback onProfiles;
+  final VoidCallback onScan;
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<int>(
     valueListenable: appearance,
@@ -88,7 +95,13 @@ class AppleSettings extends StatelessWidget {
               label: tr('Профили VPN', 'VPN profiles'),
               symbol: Icons.vpn_key_rounded,
               color: 0xff0a84ff,
-              onTap: () => Navigator.pop(context, true),
+              onTap: onProfiles,
+            ),
+            _Row(
+              label: tr('Сканировать QR-код', 'Scan QR code'),
+              symbol: Icons.qr_code_scanner,
+              color: 0xff30b661,
+              onTap: onScan,
             ),
             if (defaultTargetPlatform == TargetPlatform.iOS)
               _Row(

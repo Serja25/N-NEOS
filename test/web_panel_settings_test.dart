@@ -34,7 +34,11 @@ void main() {
     final inbox = _PanelInbox();
     addTearDown(inbox.dispose);
 
-    await tester.pumpWidget(MaterialApp(home: AppleSettings(inbox: inbox)));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppleSettings(inbox: inbox, onProfiles: () {}, onScan: () {}),
+      ),
+    );
     await tester.tap(find.text('Web panel'));
     await tester.pumpAndSettle();
 

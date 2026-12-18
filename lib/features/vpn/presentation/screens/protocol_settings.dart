@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:neos/core/appearance.dart';
 
 import '../../data/vpn_service.dart';
-import 'wireguard_qr_scanner_screen.dart';
 
 class ProtocolSettings extends StatefulWidget {
   const ProtocolSettings({super.key});
@@ -33,7 +32,7 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
     }
   }
 
-  Future<void> change(String value, {bool scan = false}) async {
+  Future<void> change(String value) async {
     if (busy) {
       return;
     }
@@ -69,22 +68,7 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
           return;
         }
       }
-      String? code;
-      if (scan) {
-        if (!mounted) {
-          return;
-        }
-        code = await Navigator.push<String>(
-          context,
-          MaterialPageRoute(
-            builder: (_) => const WireGuardQrScannerScreen(awg: true),
-          ),
-        );
-        if (code == null) {
-          return;
-        }
-      }
-      await VPNService.setProtocol(value, qr: code);
+      await VPNService.setProtocol(value);
       await refresh();
     } catch (_) {
       if (mounted) {
@@ -153,19 +137,10 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
           ] else
             Text(
               tr(
-                'Добавьте второй QR-код для автоматического переключения между WireGuard и AWG.',
-                'Add a second QR code for automatic WireGuard and AWG switching.',
+                'Добавьте AWG через «Сканировать QR-код» в настройках.',
+                'Add AWG using Scan QR code in Settings.',
               ),
             ),
-          TextButton.icon(
-            onPressed: busy ? null : () => change('auto', scan: true),
-            icon: const Icon(Icons.qr_code_scanner),
-            label: Text(
-              paired
-                  ? tr('Заменить QR AWG', 'Replace AWG QR')
-                  : tr('Добавить QR AWG', 'Add AWG QR'),
-            ),
-          ),
           if (paired)
             TextButton(
               onPressed: busy ? null : () => change('remove'),

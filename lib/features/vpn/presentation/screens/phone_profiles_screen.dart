@@ -121,13 +121,6 @@ class _PhoneProfilesScreenState extends State<PhoneProfilesScreen> {
                         )
                       : const SizedBox.shrink(),
                 ),
-                OutlinedButton.icon(
-                  onPressed: inbox.busy
-                      ? null
-                      : () => Navigator.pop(context, 'scan'),
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: Text(tr('Сканировать QR-код', 'Scan QR code')),
-                ),
                 const SizedBox(height: 18),
                 Text(
                   tr(

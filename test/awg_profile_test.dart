@@ -1,3 +1,4 @@
+import 'package:neos/features/vpn/presentation/screens/wireguard_qr_scanner_screen.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:neos/features/vpn/data/vpn_service.dart';
 
@@ -13,6 +14,27 @@ void main() {
   // From backend/provision/awg.mjs using dummy keys filled with 0x01.
   const qr =
       'B8ABAAAAA3gAAAkQeNqlVttu4zYQ_RVhnilHF3uTEvCDmw3qJOjWrQ30IQwMRqIT1jIlkLQTN8hn9LEL7Hs_xp9UzOiS1e4WaLwwDB2dmeGQnOGhniErjZfaKOuA3zy_vgIHuTHqTy1D-XifAAP5eA_8Ga4y4O8YXG20AR5HiOQT8FHEYB4DjxMG86R5ps1zWD-naGcwTYDjWwo8ZTAdAh8ymCqZKzuzpVeZ16W5VnvgMPn14sf_-R8Dg9_UWu0nK6_sQm8UcIijKIyTqDUhW249cEjDUyL_UJnvBYyiMD7DgGulKlnonXoNGoXxCBj8LJ-m0uTuQa7VxHu1qbyj0LDOJE1ebhZW6oJ2FUoDDN5rJ-8KdV6Wa606tiotDXw2OgMG3krjkFpWtvQlcNjmFTDQbvGgbT6T1u_PS7PS98C93SoG5JeVxXKnrNOlwZUNYmBQSOeXWeMLzwIeSuc_yI0SwAXEPySDaJAMYgFM0CQEcJwEE5AVWhmcgd4t12pP_m8pAw3ZDrK9--4xdFVPORqcDeJB-pnpMj9uYKfsTtnvm1zl1scH58bF9aIG9GvJpCGjQdSQriq0X2yNUcViX2Hxoj471145AfzmlgmQRVE-qnypK6IERDRUdBLRYJwjQMcKu8V53N61UtWS-pySJ6MwHZG3dr_crbYuk3gaLww2L-439Z2Aq0ygDAjSAUFCIEgJBEmBgDmuME4QJR1KOzRs0ZT8EKAbMeiVIkCnIYKvteG4je_rQ9NXpBCv5ua4kzENTxtDTyfqwFopyP6lVpADqgVZv6UXzRBhm7mnGWQsDVn6uvG5pT7dxNxcGq_sSmbqVggzyXOrnAvGQXtoTtJECPP-wxy5uudY0PaZMDOrd9Kra7UPxsGbNlWYqywYB-8QbLShlITlUzAORojnMbKYf550KO3QsEVT8kOAbsSgV4oAnYYIvm6Et8-43wQ05boFGlNTQ8wdnhLZKz4GNKUX5svC46Kx7MJ8q-gUGtaZegUPxkFpsEK9YresEOZmppTF2s62d4XOjlr3zCr3IK3Kj4qe1NpyOcNpdbrCAhIVYS5MXpXa4AZ0lwvdKJi4U5tuu7DCpDTCCHiBl5dbBrlayW3hz__7C6S9w_CybZMABrrM6srX99_h78Nfh4-HT4d_gsnvPwUn3SFAT-NiDK6PQE0kRNBRgJd_AXNBugU';
+  test('One scanner recognizes plain WG and standalone mobile AWG', () {
+    final k = base64.encode(List.filled(32, 7));
+    final wg =
+        '''[Interface]
+Address = 10.77.0.6/32
+PrivateKey = $k
+[Peer]
+PublicKey = $k
+Endpoint = 192.0.2.1:51820
+AllowedIPs = 0.0.0.0/0''';
+    expect(parseVpnQrProfile(wg), (raw: wg, profile: wg, awg: false));
+    final parsed = parseVpnQrProfile(qr);
+    expect(parsed.awg, isTrue);
+    expect(parsed.raw, qr);
+    expect(
+      AwgProfile.readStandalone(parsed.profile)['endpoint'],
+      '192.0.2.1:5858',
+    );
+    expect(parseVpnQrProfile(parsed.profile).awg, isTrue);
+    expect(() => parseVpnQrProfile('not a VPN QR'), throwsFormatException);
+  });
   test('Decode NEOS mobile AmneziaWG 3.1 QR', () {
     final data = AwgProfile.decode(qr, '192.0.2.1');
     expect(data['endpoint'], '192.0.2.1:5858');

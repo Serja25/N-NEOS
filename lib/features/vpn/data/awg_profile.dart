@@ -19,7 +19,12 @@ class AwgProfile {
 
   static Never invalid() =>
       throw const FormatException('Invalid NEOS AWG profile');
-  static Map<String, dynamic> decode(String qr, String host) {
+  static Map<String, dynamic> decode(String qr, String host) =>
+      validate(_decodeQr(qr), host);
+
+  static String standaloneFromQr(String qr) => standalone(_decodeQr(qr));
+
+  static Map<String, dynamic> _decodeQr(String qr) {
     if (qr.length > 4096) {
       invalid();
     }
@@ -44,7 +49,11 @@ class AwgProfile {
       invalid();
     }
     final client = jsonDecode(awg['last_config']);
-    return validate(client, host);
+    if (client is! Map<String, dynamic> ||
+        client['hostName'] != root['hostName']) {
+      invalid();
+    }
+    return client;
   }
 
   static Map<String, dynamic> validate(
