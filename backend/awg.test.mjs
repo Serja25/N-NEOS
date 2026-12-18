@@ -26,10 +26,13 @@ test('router .conf and AmneziaVPN mobile QR match',()=>{
   assert.ok(router.config.includes('Endpoint = 192.0.2.1:5858'));
   assert.ok(router.config.includes('HeaderProtectionKey = '+header));
   assert.ok(router.config.includes('I1 = <r 10>'));
-  const buf=Buffer.from(awgProfile(...args,true).qr,'base64url');
+  const location={country:'Netherlands',code:'NL'};
+  const buf=Buffer.from(awgProfile(...args,true,location).qr,'base64url');
   assert.equal(buf.readUInt16BE(),1984);
   const data=JSON.parse(inflateSync(buf.subarray(12)));
-  assert.equal(JSON.parse(data.containers[0].awg.last_config).config,router.config);
+  const client=JSON.parse(data.containers[0].awg.last_config);
+  assert.equal(client.config,router.config);
+  assert.deepEqual(client.neosServerLocation,location);
 });
 test('shell with mock interface, add, duplicate, revoke and preserve external peer',()=>{
  const script=fs.readFileSync(new URL('./provision/awg.sh', import.meta.url),'utf8').replace(/\r/g,'').replace('/opt/amnezia/awg/awg0.conf','"$dir/awg.conf"');

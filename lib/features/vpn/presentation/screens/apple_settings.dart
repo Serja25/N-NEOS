@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:neos/core/appearance.dart';
 import 'package:neos/core/theme/portal_themes.dart';
+import 'package:neos/features/settings/data/live_activity_preference.dart';
 
 import '../../data/phone_profiles.dart';
 import 'phone_profiles_screen.dart';
@@ -178,6 +179,7 @@ class AppleSettings extends StatelessWidget {
               ),
             ),
           ]),
+          if (LiveActivityPreference.ios) const _LiveActivitySwitch(),
           _Heading(tr('Приложение', 'App')),
           _Group([
             _Row(
@@ -229,13 +231,123 @@ class AppleSettings extends StatelessWidget {
   );
 }
 
-class _Page extends StatelessWidget {
+class _LiveActivitySwitch extends StatefulWidget {
+  const _LiveActivitySwitch();
+
+  @override
+  State<_LiveActivitySwitch> createState() => _LiveActivitySwitchState();
+}
+
+class _LiveActivitySwitchState extends State<_LiveActivitySwitch> {
+  bool? _enabled;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final enabled = await LiveActivityPreference.read();
+    if (mounted && enabled != null) setState(() => _enabled = enabled);
+  }
+
+  Future<void> _toggle() async {
+    final old = _enabled;
+    if (_saving || old == null) return;
+    _saving = true;
+    final next = await LiveActivityPreference.write(!old);
+    _saving = false;
+    if (mounted && next != null) setState(() => _enabled = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = _enabled;
+    if (enabled == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: _Group([
+        _Row(
+          label: tr('Комета в Dynamic Island', 'Dynamic Island comet'),
+          symbol: Icons.auto_awesome_rounded,
+          color: 0xff009fba,
+          toggle: enabled,
+          onTap: _toggle,
+        ),
+      ]),
+    );
+  }
+}
+
+class _Page extends StatefulWidget {
   const _Page({required this.title, required this.body, this.root = false});
   final String title;
   final List<Widget> body;
   final bool root;
+
   @override
-  Widget build(BuildContext context) => Scaffold(
+  State<_Page> createState() => _PageState();
+}
+
+class _PageState extends State<_Page> {
+  final _scroll = ScrollController();
+  int? _dismissPointer;
+  Offset? _dismissStart;
+
+  void _startDismiss(PointerDownEvent event) {
+    if (_dismissPointer != null) {
+      _dismissPointer = null;
+      _dismissStart = null;
+      return;
+    }
+    if (ModalRoute.of(context)?.isCurrent != true ||
+        !_scroll.hasClients ||
+        _scroll.position.extentBefore > 0) {
+      return;
+    }
+    _dismissPointer = event.pointer;
+    _dismissStart = event.position;
+  }
+
+  void _cancelDismiss(PointerEvent event) {
+    if (_dismissPointer != event.pointer) return;
+    _dismissPointer = null;
+    _dismissStart = null;
+  }
+
+  void _endDismiss(PointerUpEvent event) {
+    if (_dismissPointer != event.pointer) return;
+    final travel = event.position - _dismissStart!;
+    _cancelDismiss(event);
+    if (travel.dy >= 96 &&
+        travel.dy > travel.dx.abs() * 1.5 &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final page = _buildScaffold(context);
+    if (!widget.root) return page;
+    // Observe the drag without competing with ListView in the gesture arena.
+    return Listener(
+      onPointerDown: _startDismiss,
+      onPointerUp: _endDismiss,
+      onPointerCancel: _cancelDismiss,
+      child: page,
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) => Scaffold(
     backgroundColor: Colors.black,
     body: SafeArea(
       child: Column(
@@ -243,26 +355,32 @@ class _Page extends StatelessWidget {
           ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 52),
             child: Align(
-              alignment: root ? Alignment.centerRight : Alignment.centerLeft,
+              alignment: widget.root
+                  ? Alignment.centerRight
+                  : Alignment.centerLeft,
               child: TextButton(
                 style: TextButton.styleFrom(
                   foregroundColor: _blue,
-                  padding: EdgeInsets.symmetric(horizontal: root ? 20 : 8),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: widget.root ? 20 : 8,
+                  ),
                 ),
                 onPressed: () => Navigator.pop(context),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (!root)
+                    if (!widget.root)
                       const Icon(Icons.arrow_back_ios_new_rounded, size: 21),
                     Flexible(
                       child: Text(
-                        root
+                        widget.root
                             ? tr('Готово', 'Done')
                             : tr(' Настройки', ' Settings'),
                         style: TextStyle(
                           fontSize: 17,
-                          fontWeight: root ? FontWeight.w600 : FontWeight.w400,
+                          fontWeight: widget.root
+                              ? FontWeight.w600
+                              : FontWeight.w400,
                         ),
                       ),
                     ),
@@ -273,12 +391,13 @@ class _Page extends StatelessWidget {
           ),
           Expanded(
             child: ListView(
+              controller: _scroll,
               padding: const EdgeInsets.fromLTRB(17, 0, 17, 28),
               children: [
                 Padding(
-                  padding: EdgeInsets.fromLTRB(3, 0, 3, root ? 0 : 24),
+                  padding: EdgeInsets.fromLTRB(3, 0, 3, widget.root ? 0 : 24),
                   child: Text(
-                    title,
+                    widget.title,
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 34,
@@ -288,7 +407,7 @@ class _Page extends StatelessWidget {
                     ),
                   ),
                 ),
-                ...body,
+                ...widget.body,
               ],
             ),
           ),

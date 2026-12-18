@@ -2,6 +2,8 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/live_activity_preference.dart';
+
 part 'settings_event.dart';
 part 'settings_state.dart';
 
@@ -23,13 +25,15 @@ class SettingsBloc extends Bloc<SettingsEvent, SettingsState> {
     on<SettingsReset>(_onReset);
   }
 
-  Future<void> _onLoad(
-    SettingsLoad event,
-    Emitter<SettingsState> emit,
-  ) async {
+  Future<void> _onLoad(SettingsLoad event, Emitter<SettingsState> emit) async {
     emit(state.copyWith(status: SettingsStatus.loading));
-    // TODO: Load settings from local storage
-    emit(state.copyWith(status: SettingsStatus.loaded));
+    final islandEnabled = await LiveActivityPreference.read();
+    emit(
+      state.copyWith(
+        status: SettingsStatus.loaded,
+        dynamicIslandEnabled: islandEnabled ?? state.dynamicIslandEnabled,
+      ),
+    );
   }
 
   Future<void> _onUpdateAutoConnect(
@@ -125,7 +129,7 @@ class SettingsBloc extends Bloc<SettingsEvent, SettingsState> {
     Emitter<SettingsState> emit,
   ) async {
     emit(state.copyWith(dynamicIslandEnabled: event.value));
-    // TODO: Save to local storage
+    await LiveActivityPreference.write(event.value);
   }
 
   Future<void> _onReset(
@@ -133,6 +137,6 @@ class SettingsBloc extends Bloc<SettingsEvent, SettingsState> {
     Emitter<SettingsState> emit,
   ) async {
     emit(const SettingsState.initial());
-    // TODO: Clear local storage
+    await LiveActivityPreference.write(state.dynamicIslandEnabled);
   }
 }

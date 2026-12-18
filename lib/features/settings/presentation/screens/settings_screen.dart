@@ -190,7 +190,7 @@ class SettingsScreen extends StatelessWidget {
         ),
         _buildSwitchTile(
           'DYNAMIC ISLAND / LIVE ACTIVITIES',
-          'Показывать статус VPN в Dynamic Island (iOS)',
+          'Показывать комету VPN в Dynamic Island (iOS)',
           Icons.phone_iphone_rounded,
           state.dynamicIslandEnabled,
           (value) => context.read<SettingsBloc>().add(SettingsUpdateDynamicIsland(value)),

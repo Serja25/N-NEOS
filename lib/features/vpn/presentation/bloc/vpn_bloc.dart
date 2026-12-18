@@ -157,9 +157,15 @@ class VPNBloc extends Bloc<VPNEvent, VPNState> {
       );
     }
 
+    final protocol = statusMap['activeProtocol'];
+    final validProtocol = protocol == 'wg' || protocol == 'awg'
+        ? protocol as String
+        : null;
     emit(
       state.copyWith(
         status: newStatus,
+        activeProtocol: validProtocol,
+        clearActiveProtocol: validProtocol == null,
         currentServer:
             server ??
             (newStatus == VPNStatus.connected

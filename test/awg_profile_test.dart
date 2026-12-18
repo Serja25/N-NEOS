@@ -1,3 +1,4 @@
+import 'package:neos/features/vpn/data/vpn_server_location.dart';
 import 'package:neos/features/vpn/presentation/screens/wireguard_qr_scanner_screen.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:neos/features/vpn/data/vpn_service.dart';
@@ -34,6 +35,48 @@ AllowedIPs = 0.0.0.0/0''';
     );
     expect(parseVpnQrProfile(parsed.profile).awg, isTrue);
     expect(() => parseVpnQrProfile('not a VPN QR'), throwsFormatException);
+  });
+  test('VPN import preserves server-supplied country for WG and AWG', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    FlutterSecureStorage.setMockInitialValues({});
+    final loc = VpnServerLocation.read({
+      'country': 'Netherlands',
+      'code': 'nl',
+    })!;
+    expect(
+      PhoneProfiles.profileLocation({
+        'server_country': 'Netherlands',
+        'server_country_code': 'NL',
+      })?.code,
+      'NL',
+    );
+    final k = base64.encode(List.filled(32, 7));
+    final wg =
+        '''[Interface]
+Address = 10.77.0.6/32
+PrivateKey = $k
+[Peer]
+PublicKey = $k
+Endpoint = 192.0.2.1:51820
+AllowedIPs = 0.0.0.0/0''';
+    final imported = await VPNService.importProfile('$wg\n${loc.wgComment}');
+    expect(imported.country, 'NL');
+    expect((await VPNService.getSavedServer())?.countryName, 'Netherlands');
+    expect(
+      VpnServerLocation.fromWireGuard('$wg\n# NEOS-SERVER: invalid'),
+      isNull,
+    );
+    final raw = AwgProfile.standaloneFromQr(qr);
+    final client = jsonDecode(
+      raw.substring(AwgProfile.prefix.length),
+    ) as Map<String, dynamic>;
+    final awg = AwgProfile.standalone({
+      ...client,
+      VpnServerLocation.field: loc.json,
+    });
+    expect((await VPNService.importProfile(awg)).country, 'NL');
+    expect((await VPNService.getSavedServer())?.countryName, 'Netherlands');
+    expect((await VPNService.importProfile(wg)).country, isEmpty);
   });
   test('Decode NEOS mobile AmneziaWG 3.1 QR', () {
     final data = AwgProfile.decode(qr, '192.0.2.1');

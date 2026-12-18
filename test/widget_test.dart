@@ -1,3 +1,8 @@
+import 'dart:convert';
+
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:neos/features/vpn/data/vpn_service.dart';
+import 'package:neos/features/vpn/presentation/bloc/vpn_bloc.dart';
 // This is a basic Flutter widget test.
 //
 // To perform an interaction with a widget in your test, use the WidgetTester
@@ -14,6 +19,49 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:neos/core/appearance.dart';
 
 void main() {
+  testWidgets('Portal shows saved country and actual active VPN protocol', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final k = base64.encode(List.filled(32, 9));
+    final server = await VPNService.importProfile('''[Interface]
+Address = 10.77.0.6/32
+PrivateKey = $k
+[Peer]
+PublicKey = $k
+Endpoint = 192.0.2.1:51820
+AllowedIPs = 0.0.0.0/0
+# NEOS-SERVER: {"country":"Netherlands","code":"NL"}''');
+    await tester.pumpWidget(const App());
+    await tester.runAsync(() => GoogleFonts.pendingFonts());
+    await tester.pump(const Duration(seconds: 1));
+    final bloc = tester
+        .element(find.byKey(const Key('portal')))
+        .read<VPNBloc>();
+    bloc.add(VPNProfileImported(server));
+    bloc.add(
+      const VPNStatusUpdated({'status': 'connected', 'activeProtocol': 'wg'}),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Netherlands · NL'), findsOneWidget);
+    expect(find.text('ЗАЩИЩЁНО · WG'), findsOneWidget);
+    bloc.add(
+      const VPNStatusUpdated({'status': 'connected', 'activeProtocol': 'awg'}),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('ЗАЩИЩЁНО · WG'), findsNothing);
+    expect(find.text('ЗАЩИЩЁНО · AWG'), findsOneWidget);
+    bloc.add(const VPNStatusUpdated({'status': 'connected'}));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('ЗАЩИЩЁНО · AWG'), findsNothing);
+    expect(find.text('ЗАЩИЩЁНО'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
   testWidgets('App loads smoke test', (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});

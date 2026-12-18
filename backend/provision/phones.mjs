@@ -217,7 +217,7 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
   app.get('/api/v1/phones/profiles',auth,(req,res)=>{
     res.set('Cache-Control','no-store');
     const supportsAwg = req.get('X-Neos-Awg') === '1';
-    const profiles=db.prepare(`SELECT p.peer AS id,p.awg_box,p.pub,p.endpoint,p.server_key,w.name,w.address,s.name AS server
+    const profiles=db.prepare(`SELECT p.peer AS id,p.awg_box,p.pub,p.endpoint,p.server_key,w.name,w.address,s.name AS server,s.country AS server_country,s.code AS server_country_code
       FROM phone_profiles p JOIN phone_keys k ON k.pub=p.pub JOIN wireguard_peers w ON w.id=p.peer
       JOIN servers s ON s.id=w.server_id WHERE k.phone=? AND w.status='active' AND (p.awg_box IS NULL OR ?=1) ORDER BY w.created_at DESC`).all(req.phone.id,Number(supportsAwg));
     db.prepare('UPDATE phones SET seen=? WHERE id=?').run(Date.now(),req.phone.id);

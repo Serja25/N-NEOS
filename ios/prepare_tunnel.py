@@ -58,6 +58,18 @@ def patch_host(text):
       options["neosMode"] = mode as NSString
     }
     if let preshared = args["presharedKey"]""")
+    text = text.replace('    case "state":', """    case "neosActiveProtocol":
+      loadManager { manager, _ in
+        guard let session = manager?.connection as? NETunnelProviderSession,
+              session.status == .connected else { result(nil); return }
+        do {
+          try session.sendProviderMessage(Data("neos.active-protocol".utf8)) { response in
+            let active = response.flatMap { String(data: $0, encoding: .utf8) }
+            DispatchQueue.main.async { result(active) }
+          }
+        } catch { result(nil) }
+      }
+    case "state":""", 1)
     # Only an explicit up may enable our profile. A late start must never
     # reclaim the VPN after down or a switch in iOS Settings.
     text = text.replace("  private func up(", "  private var requestID = 0\n\n  private func up(")
@@ -129,7 +141,8 @@ def patch_provider(text):
     text = remove_region(text, "  private let watchdogQueue", "  private lazy var adapter")
     monitor = (ROOT / "ios/PortMonitor.swift.inc").read_text(encoding="utf-8")
     selector = (ROOT / "ios/PortSelection.swift").read_text(encoding="utf-8")
-    text = text.replace("        self?.startWatchdog()", """        if fromApp, let saved = options { self?.rememberTunnel(saved) }
+    text = text.replace("        self?.startWatchdog()", """        self?.recordActiveProtocol(mode == "awg" ? "awg" : "wg")
+        if fromApp, let saved = options { self?.rememberTunnel(saved) }
         if mode != "awg" {
           self?.monitorPorts(config, address: address, awg: alternate)
         }""")
@@ -154,6 +167,14 @@ def patch_provider(text):
     text = remove_region(text, "    watchdogQueue.sync {", "    adapter.stop {")
     text = text.replace("    adapter.stop {", "    stopPortSelection()\n    adapter.stop {")
     text = remove_region(text, "  open override func handleAppMessage(", "  private static func configuration(")
+    text = text.replace("  private static func configuration(", """  open override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)? = nil) {
+    guard messageData == Data("neos.active-protocol".utf8) else { completionHandler?(nil); return }
+    portQueue.async {
+      completionHandler?(self.activeProtocol.map { Data($0.utf8) })
+    }
+  }
+
+  private static func configuration(""", 1)
     text = text.replace("  private lazy var adapter", monitor + "\n  private lazy var adapter")
     return text + "\n" + selector
 
@@ -167,6 +188,7 @@ def check_sources(host, provider):
     if not all(value in host for value in (
         'options["neosAwg"]', "manager.isEnabled = false", "manager.isOnDemandEnabled = false",
         "neosResumeID", "let token = requestID", "guard self.requestID == token, manager.isEnabled",
+        'case "neosActiveProtocol":', "sendProviderMessage(",
         "proto.disconnectOnSleep = false", 'case "down":', "self.stop(manager.connection)",
         "connection.stopVPNTunnel()", "connection.startVPNTunnel(options: options)",
     )) or not all(value in provider for value in (

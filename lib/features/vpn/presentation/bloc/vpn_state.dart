@@ -1,11 +1,6 @@
 part of 'vpn_bloc.dart';
 
-enum VPNStatus {
-  disconnected,
-  connecting,
-  connected,
-  failed,
-}
+enum VPNStatus { disconnected, connecting, connected, failed }
 
 class VPNState extends Equatable {
   final VPNStatus status;
@@ -14,6 +9,7 @@ class VPNState extends Equatable {
   final VPNServer? selectedServer;
   final VPNStatistics statistics;
   final String? error;
+  final String? activeProtocol;
   final bool isOnDemandEnabled;
   final bool isInitialized;
 
@@ -30,6 +26,7 @@ class VPNState extends Equatable {
       lastHandshake: null,
     ),
     this.error,
+    this.activeProtocol,
     this.isOnDemandEnabled = false,
     this.isInitialized = false,
   });
@@ -43,6 +40,8 @@ class VPNState extends Equatable {
     VPNServer? selectedServer,
     VPNStatistics? statistics,
     String? error,
+    String? activeProtocol,
+    bool clearActiveProtocol = false,
     bool clearError = false,
     bool? isOnDemandEnabled,
     bool? isInitialized,
@@ -54,6 +53,10 @@ class VPNState extends Equatable {
       selectedServer: selectedServer ?? this.selectedServer,
       statistics: statistics ?? this.statistics,
       error: clearError ? null : error ?? this.error,
+      activeProtocol:
+          clearActiveProtocol || (status ?? this.status) != VPNStatus.connected
+          ? null
+          : activeProtocol ?? this.activeProtocol,
       isOnDemandEnabled: isOnDemandEnabled ?? this.isOnDemandEnabled,
       isInitialized: isInitialized ?? this.isInitialized,
     );
@@ -72,6 +75,7 @@ class VPNState extends Equatable {
     selectedServer,
     statistics,
     error,
+    activeProtocol,
     isOnDemandEnabled,
     isInitialized,
   ];

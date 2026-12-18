@@ -840,12 +840,15 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         20,
         0,
       ),
-      child: BlocBuilder<VPNBloc, VPNState>(
-        builder: (context, state) => Align(
-          alignment: Alignment.centerLeft,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: _buildStatusIndicator(state, neos),
+      child: ListenableBuilder(
+        listenable: _inbox,
+        builder: (context, child) => BlocBuilder<VPNBloc, VPNState>(
+          builder: (context, state) => Align(
+            alignment: Alignment.centerLeft,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: _buildStatusIndicator(state, neos),
+            ),
           ),
         ),
       ),
@@ -876,11 +879,13 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
     final server = isOnline
         ? state.currentServer ?? state.selectedServer
-        : null;
-    final countryCode = server?.country.trim() ?? '';
-    final countryName = countryCode.isEmpty
-        ? ''
-        : server?.countryName.trim() ?? '';
+        : state.selectedServer;
+    final savedLocation = server == null
+        ? null
+        : _inbox.locationForServer(server.endpoint, server.publicKey);
+    final countryCode = savedLocation?.code ?? server?.country.trim() ?? '';
+    final countryName =
+        savedLocation?.country ?? server?.countryName.trim() ?? '';
     final endpoint = server?.endpoint.trim() ?? '';
     final endpointHost = Uri.tryParse('vpn://$endpoint')?.host ?? '';
     return AnimatedContainer(
@@ -933,17 +938,20 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (isOnline)
+              if (server != null)
                 Text(
-                  countryCode.isEmpty
+                  countryCode.isEmpty && countryName.isEmpty
                       ? tr('СТРАНА НЕИЗВЕСТНА', 'COUNTRY UNKNOWN')
-                      : (countryName.isEmpty
-                            ? countryCode
-                            : '$countryName · $countryCode'),
+                      : [
+                          countryName,
+                          countryCode,
+                        ].where((value) => value.isNotEmpty).join(' · '),
                   style: TextStyle(color: neos.coldSilver, fontSize: 11),
                 ),
               Text(
-                statusText,
+                isOnline && state.activeProtocol != null
+                    ? '$statusText · ${state.activeProtocol!.toUpperCase()}'
+                    : statusText,
                 style: TextStyle(
                   color: statusColor,
                   fontSize: 10,
@@ -1108,11 +1116,23 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                     ),
                   ),
                 ),
-                IconButton(
+                IconButton.filled(
                   key: const Key('settings'),
                   tooltip: tr('Настройки', 'Settings'),
                   onPressed: _settings,
-                  icon: Icon(Icons.tune_rounded, color: neos.iceBlue),
+                  style: IconButton.styleFrom(
+                    backgroundColor: neos.graphite800,
+                    foregroundColor: neos.coldSilver,
+                    shape: const CircleBorder(),
+                    side: BorderSide(
+                      color: neos.coldSilver.withValues(alpha: .16),
+                    ),
+                    fixedSize: const Size.square(44),
+                    minimumSize: const Size.square(44),
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                    padding: EdgeInsets.zero,
+                  ),
+                  icon: const Icon(Icons.settings_outlined, size: 22),
                 ),
               ],
             ),

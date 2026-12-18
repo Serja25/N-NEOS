@@ -9,8 +9,8 @@ test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   const db=new Database(':memory:');
   db.pragma('foreign_keys=ON');
   db.exec(`CREATE TABLE users(id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, state TEXT, created_at TEXT, updated_at TEXT, devices INTEGER DEFAULT 0);
-    CREATE TABLE servers(id TEXT PRIMARY KEY,name TEXT);
-    INSERT INTO servers VALUES('a','server');
+    CREATE TABLE servers(id TEXT PRIMARY KEY,name TEXT,country TEXT,code TEXT);
+    INSERT INTO servers VALUES('a','server','Netherlands','NL');
     CREATE TABLE wireguard_peers(id TEXT PRIMARY KEY,name TEXT,server_id TEXT,address TEXT,status TEXT,created_at TEXT);
     INSERT INTO wireguard_peers VALUES('p','profile','a','10.77.0.2','active','now');`);
   const app=express();
@@ -55,7 +55,9 @@ test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   api.assign({id:'aw',publicKey:awgPub},api.recipient(first.id),{},settings);
   const air=async phone=>(await (await fetch('http://127.0.0.1:'+listener.address().port+'/api/v1/phones/profiles',{
     headers:{authorization:'Bearer '+phone.token,'X-Neos-Awg':'1'}})).json()).data.profiles;
-  assert.equal((await list(a)).profiles.length,1);
+  const [delivered] = (await list(a)).profiles;
+  assert.equal(delivered.server_country,'Netherlands');
+  assert.equal(delivered.server_country_code,'NL');
   assert.deepEqual(await air(b),[]);
   const sent=(await air(a)).find(p=>p.id==='aw');
   assert.equal(sent.endpoint,'192.0.2.1:5858');
@@ -76,8 +78,8 @@ test('email contacts, prior pairing, QR activation, retries and denial keep iden
   db.pragma('foreign_keys=ON');
   db.exec(`
     CREATE TABLE users(id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, state TEXT, created_at TEXT, updated_at TEXT, devices INTEGER DEFAULT 0);
-    CREATE TABLE servers(id TEXT PRIMARY KEY,name TEXT);
-    INSERT INTO servers VALUES('a','Server A');
+    CREATE TABLE servers(id TEXT PRIMARY KEY,name TEXT,country TEXT,code TEXT);
+    INSERT INTO servers VALUES('a','Server A','Netherlands','NL');
     CREATE TABLE wireguard_peers(id TEXT PRIMARY KEY,name TEXT,server_id TEXT,address TEXT,status TEXT,
       created_at TEXT,user_id TEXT,source TEXT,protocol TEXT,device_type TEXT);
     INSERT INTO wireguard_peers VALUES('p','profile','a','10.77.0.2','active','now',NULL,'qr','wg','mobile');

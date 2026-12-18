@@ -1,3 +1,5 @@
+import 'vpn_server_location.dart';
+
 import 'package:neos/core/appearance.dart';
 
 import 'dart:convert';
@@ -431,12 +433,32 @@ class PhoneProfiles extends ChangeNotifier {
     return client;
   }
 
+  static VpnServerLocation? profileLocation(Map<String, dynamic> profile) =>
+      VpnServerLocation.read({
+        'country': profile['server_country'],
+        'code': profile['server_country_code'],
+      });
+
+  VpnServerLocation? locationForServer(String endpoint, String serverKey) {
+    if (endpoint.isEmpty || serverKey.isEmpty) return null;
+    for (final profile in profiles) {
+      if (profile['endpoint'] == endpoint &&
+          profile['server_key'] == serverKey) {
+        final location = profileLocation(profile);
+        if (location != null) return location;
+      }
+    }
+    return null;
+  }
+
   String configuration(Map<String, dynamic> p) {
+    final location = profileLocation(p);
     final key = _vault?['keys'][p['pub']];
     if (p['awg'] != null && key is String) {
       return AwgProfile.standalone({
         ...p['awg'] as Map<String, dynamic>,
         'client_priv_key': key,
+        if (location != null) VpnServerLocation.field: location.json,
       });
     }
     if (key is! String ||
@@ -455,6 +477,6 @@ DNS = 1.1.1.1
 PublicKey = ${p['server_key']}
 Endpoint = ${p['endpoint']}
 AllowedIPs = 0.0.0.0/0, ::/0
-PersistentKeepalive = 25''';
+PersistentKeepalive = 25${location == null ? '' : '\n${location.wgComment}'}''';
   }
 }

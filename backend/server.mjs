@@ -1201,7 +1201,8 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
     const peer = { id: id(), serverId: server.id, name: input.name, deviceType: input.deviceType, address, publicKey, routerLanSubnet: input.routerLanSubnet, status: 'pending', createdAt: nowIso() };
     peerId = peer.id;
     const psk = awg ? crypto.randomBytes(32).toString('base64') : null;
-    const profile = awg && !input.phone ? awgProfile(info,server.ssh_host,privateKey,publicKey,psk,input.deviceType==='mobile') : null;
+    const location = {country: server.country, code: server.code};
+    const profile = awg && !input.phone ? awgProfile(info,server.ssh_host,privateKey,publicKey,psk,input.deviceType==='mobile',location) : null;
     const claim = source === 'qr' && !awg ? crypto.randomBytes(32).toString('base64url') : null;
     const config = input.phone ? null : profile?.config ?? [
       '[Interface]',
@@ -1215,7 +1216,7 @@ app.post('/api/admin/servers/:id/peers', requireAdmin, async (req, res) => {
       `Endpoint = ${server.endpoint}`,
       input.deviceType === 'router' ? 'AllowedIPs = 0.0.0.0/0' : 'AllowedIPs = 0.0.0.0/0, ::/0',
       'PersistentKeepalive = 25',
-      ...(claim ? [`# NEOS-QR: ${claim}`] : []),
+      ...(claim ? [`# NEOS-QR: ${claim}`, `# NEOS-SERVER: ${JSON.stringify(location)}`] : []),
       '',
     ].join('\n');
     const qrDataUrl = !input.phone && input.deviceType === 'mobile'

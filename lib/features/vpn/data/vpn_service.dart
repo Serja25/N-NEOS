@@ -1,3 +1,5 @@
+import 'vpn_server_location.dart';
+
 import 'package:cryptography/cryptography.dart' show Sha256;
 
 import 'dart:convert';
@@ -11,6 +13,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_wireguard_tunnel/flutter_wireguard_tunnel.dart';
+import 'package:neos/features/settings/data/live_activity_preference.dart';
 
 /// VPN connection status.
 enum VPNStatus { disconnected, connecting, connected, failed }
@@ -132,6 +135,9 @@ class VPNService {
   static Timer? _statusTimer;
   static bool _isInitialized = false;
   static VPNStatus _lastStatus = VPNStatus.disconnected;
+  static String? _lastActiveProtocol;
+  static bool _refreshingStatus = false;
+  static int _statusRevision = 0;
 
   static Future<bool> initialize() async {
     if (!Platform.isIOS && !Platform.isAndroid) return false;
@@ -186,7 +192,7 @@ class VPNService {
     // Control Center may have stopped iOS while Flutter was suspended.
     // Release the previous system profile even if the cached status is down.
     if (Platform.isIOS || _lastStatus == VPNStatus.connected) {
-      await _tunnel.stop();
+      await _stopTunnel();
       _publish(VPNStatus.disconnected);
     }
 
@@ -267,7 +273,7 @@ class VPNService {
   static Future<void> removeProfile() async {
     await _storage.delete(key: _pairs);
     if (Platform.isIOS || _lastStatus == VPNStatus.connected) {
-      await _tunnel.stop();
+      await _stopTunnel();
     }
     await _storage.delete(key: _profileKey);
     await _storage.delete(key: 'neos_saved_qr_v1');
@@ -322,9 +328,21 @@ class VPNService {
     }
   }
 
-  static Future<bool> disconnect() async {
+  static Future<void> _stopTunnel() async {
+    if (!Platform.isIOS) return _tunnel.stop();
+    var stopped = false;
+    await LiveActivityPreference.beginManualDisconnect();
     try {
       await _tunnel.stop();
+      stopped = true;
+    } finally {
+      await LiveActivityPreference.finishManualDisconnect(stopped);
+    }
+  }
+
+  static Future<bool> disconnect() async {
+    try {
+      await _stopTunnel();
       _publish(VPNStatus.disconnected);
       return true;
     } catch (error) {
@@ -344,7 +362,10 @@ class VPNService {
 
   static Future<Map<String, dynamic>> getStatus() async {
     await _refreshStatus();
-    return {'status': _statusName(_lastStatus)};
+    return {
+      'status': _statusName(_lastStatus),
+      'activeProtocol': _lastActiveProtocol,
+    };
   }
 
   static Future<VPNStatistics> getStatistics() async => VPNStatistics.empty();
@@ -371,12 +392,18 @@ class VPNService {
   }
 
   static Future<void> _refreshStatus() async {
-    if (!_isInitialized) return;
+    if (!_isInitialized || _refreshingStatus) return;
+    _refreshingStatus = true;
+    final revision = _statusRevision;
     try {
       final tunnelState = await _tunnel.state();
+      if (revision != _statusRevision) return;
       final stateName = tunnelState.toString().split('.').last.toLowerCase();
       if (stateName == 'up' || stateName == 'connected') {
-        _publish(VPNStatus.connected);
+        final protocol = await _readActiveProtocol();
+        if (revision == _statusRevision) {
+          _publish(VPNStatus.connected, activeProtocol: protocol);
+        }
       } else if (stateName == 'connecting' || stateName == 'reasserting') {
         _publish(VPNStatus.connecting);
       } else {
@@ -384,18 +411,47 @@ class VPNService {
       }
     } catch (error) {
       debugPrint('VPN status update failed: $error');
+      if (revision != _statusRevision) return;
       if (_lastStatus != VPNStatus.failed) {
         _publish(VPNStatus.disconnected);
       }
+    } finally {
+      _refreshingStatus = false;
     }
   }
 
-  static void _publish(VPNStatus status, {String? error}) {
-    if (_lastStatus == status && error == null) return;
+  static Future<String?> _readActiveProtocol() async {
+    // The Android engine used in this build only implements WireGuard.
+    if (Platform.isAndroid) return 'wg';
+    if (!Platform.isIOS) return null;
+    try {
+      final result = await const MethodChannel('flutter_wireguard_tunnel')
+          .invokeMethod<String>('neosActiveProtocol')
+          .timeout(const Duration(seconds: 1));
+      return result == 'wg' || result == 'awg' ? result : null;
+    } catch (_) {
+      // Older extensions may not support the query. Never guess.
+      return null;
+    }
+  }
+
+  static void _publish(
+    VPNStatus status, {
+    String? error,
+    String? activeProtocol,
+  }) {
+    if (_lastStatus == status &&
+        _lastActiveProtocol == activeProtocol &&
+        error == null) {
+      return;
+    }
+    _statusRevision++;
     _lastStatus = status;
+    _lastActiveProtocol = activeProtocol;
     if (!_statusController.isClosed) {
       _statusController.add({
         'status': _statusName(status),
+        'activeProtocol': activeProtocol,
         if (error != null) 'error': error,
       });
     }
@@ -422,6 +478,12 @@ class VPNService {
     final awg = profile.startsWith(AwgProfile.prefix)
         ? AwgProfile.readStandalone(profile)
         : null;
+    final location = awg == null
+        ? VpnServerLocation.fromWireGuard(profile)
+        : VpnServerLocation.read(
+            (jsonDecode(profile.substring(AwgProfile.prefix.length))
+                as Map)[VpnServerLocation.field],
+          );
     final endpoint = awg?['endpoint'] as String? ?? valueFor('Endpoint');
     final publicKey =
         awg?['serverPublicKey'] as String? ?? valueFor('PublicKey');
@@ -433,8 +495,8 @@ class VPNService {
     return VPNServer(
       id: endpoint.isEmpty ? 'wireguard-profile' : endpoint,
       name: displayName,
-      country: '',
-      countryName: 'Импортированный профиль',
+      country: location?.code ?? '',
+      countryName: location?.country ?? '',
       latitude: 0,
       longitude: 0,
       load: 0,

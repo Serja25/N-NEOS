@@ -21,6 +21,8 @@ workflows:
           set -euo pipefail
           cat ios/PortSelection.swift ios/PortSelectionTests.swift > "$TMPDIR/NeosTests.swift"
           swift "$TMPDIR/NeosTests.swift"
+          cat ios/NeosActivity/NeosActivityAttributes.swift ios/NeosActivityTests.swift > "$TMPDIR/NeosActivityTests.swift"
+          swift "$TMPDIR/NeosActivityTests.swift"
           export GOTOOLCHAIN=go1.26.0
           python3 ios/prepare_tunnel.py
       - name: Generate Dart models and install pods

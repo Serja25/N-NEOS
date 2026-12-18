@@ -46,7 +46,7 @@ export function parseAwg(text, reserved) {
   throw Error('Свободные адреса AmneziaWG закончились.');
 }
 
-export function awgProfile(info,host,privateKey,publicKey,psk,mobile){
+export function awgProfile(info,host,privateKey,publicKey,psk,mobile,location){
   const {server,port,fields,address}=info;
   if(!isIPv4(host)||![server,privateKey,publicKey,psk].every(k=>key.test(k)))throw Error('Проверьте IPv4 и ключи AWG.');
   const config=['[Interface]','Address = '+address+'/32','DNS = 1.1.1.1, 1.0.0.1','PrivateKey = '+privateKey,
@@ -55,7 +55,8 @@ export function awgProfile(info,host,privateKey,publicKey,psk,mobile){
   if(!mobile)return {config};
   const client={hostName:host,port,client_priv_key:privateKey,client_pub_key:publicKey,client_ip:address,clientId:publicKey,
     server_pub_key:server,psk_key:psk,dns1:'1.1.1.1',dns2:'1.0.0.1',splitTunnelType:0,splitTunnelSites:[],
-    allowed_ips:['0.0.0.0/0','::/0'],persistent_keep_alive:'25-35',isObfuscationEnabled:true,...fields,config};
+    allowed_ips:['0.0.0.0/0','::/0'],persistent_keep_alive:'25-35',isObfuscationEnabled:true,...fields,config,
+    ...(location ? {neosServerLocation:location} : {})};
   const awg={...fields,port:String(port),transport_proto:'udp',isThirdPartyConfig:true,protocol_version:'3.1',last_config:JSON.stringify(client)};
   const json=Buffer.from(JSON.stringify({containers:[{container:'amnezia-awg2',awg}],defaultContainer:'amnezia-awg2',
     hostName:host,description:'НЕОСЬ AWG / '+address,dns1:client.dns1,dns2:client.dns2}));
