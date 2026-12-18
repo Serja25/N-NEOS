@@ -1,5 +1,4 @@
 import 'package:neos/core/appearance.dart';
-import 'package:neos/core/storage/first_launch_splash.dart';
 
 import 'dart:io';
 
@@ -38,8 +37,7 @@ Future<void> main() async {
     try {
       await loadAppearance();
     } catch (_) {}
-    final showFirstLaunchSplash = await claimFirstLaunchSplash();
-    runApp(App(showFirstLaunchSplash: showFirstLaunchSplash));
+    runApp(const App());
     _log('runApp OK');
   } catch (e, s) {
     _log('FATAL: $e\n$s');
