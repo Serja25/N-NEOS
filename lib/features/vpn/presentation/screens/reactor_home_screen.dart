@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
 import 'apple_settings.dart';
 import 'island_comets.dart';
@@ -124,6 +124,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   late final AnimationController _connectionWaveController;
 
   bool _showConnectionConfirmed = false;
+  bool _homeMotionPaused = false;
+  bool get _useStaticIosStart =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   Timer? _confirmationTimer;
 
   @override
@@ -155,6 +158,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       duration: const Duration(milliseconds: 1500),
       vsync: this,
     );
+    _updateHomeMotion(context.read<VPNBloc>().state.isConnecting);
   }
 
   @override
@@ -317,8 +321,32 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   }
 
   void _triggerConnectionAnimation() {
-    _connectionWaveController.forward(from: 0);
+    if (_useStaticIosStart) {
+      // The diagnostic keeps iOS taps and VPN state live, without drawing a
+      // start wave in the same frame as the native tunnel transition.
+      _updateHomeMotion(true);
+    } else {
+      _connectionWaveController.forward(from: 0);
+    }
     _showConnectionConfirmed = false;
+  }
+
+  void _updateHomeMotion(bool connecting) {
+    final pause = _useStaticIosStart && connecting;
+    if (pause == _homeMotionPaused) return;
+    _homeMotionPaused = pause;
+    if (pause) {
+      _reactorController.stop(canceled: false);
+      _pulseController.stop(canceled: false);
+      _particleController.stop(canceled: false);
+      _scanlineController.stop(canceled: false);
+      _connectionWaveController.reset();
+    } else {
+      _reactorController.repeat();
+      _pulseController.repeat(reverse: true);
+      _particleController.repeat();
+      _scanlineController.repeat();
+    }
   }
 
   void _showConnectionSuccess() {
@@ -338,6 +366,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       builder: (_, rev, child) => BlocListener<VPNBloc, VPNState>(
         listenWhen: (old, next) => old.status != next.status,
         listener: (context, state) {
+          _updateHomeMotion(state.isConnecting);
           if (!state.isConnected) {
             _onlineIsland.value = false;
           }
@@ -347,100 +376,103 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         },
         child: Scaffold(
           backgroundColor: neos.voidBlack,
-          body: Stack(
-            children: [
-              // Фон: сканирующие линии + частицы + цифровой шум
-              Positioned.fill(
-                child: PortalSky(
-                  _reactorController,
-                  neos.iceBlue,
-                  neos.electricPurple,
+          body: _VpnStartMotionScope(
+            iosDiagnostic: _useStaticIosStart,
+            child: Stack(
+              children: [
+                // Фон: сканирующие линии + частицы + цифровой шум
+                Positioned.fill(
+                  child: PortalSky(
+                    _reactorController,
+                    neos.iceBlue,
+                    neos.electricPurple,
+                  ),
                 ),
-              ),
-              if (skyMotion == 0) ...[
-                _buildBackground(neos),
-                _buildHolographicMap(neos),
-              ],
+                if (skyMotion == 0) ...[
+                  _buildBackground(neos),
+                  _buildHolographicMap(neos),
+                ],
 
-              if (gameMode)
-                Column(
-                  children: [
-                    _buildTopPanel(neos),
-                    Expanded(
-                      child: SafeArea(
-                        top: false,
-                        bottom: false,
-                        child: Flex(
-                          direction:
-                              MediaQuery.orientationOf(context) ==
-                                  Orientation.landscape
-                              ? Axis.horizontal
-                              : Axis.vertical,
-                          children: [
-                            Expanded(
-                              flex: 6,
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  _portal(neos),
-                                  IgnorePointer(
-                                    child: _buildConnectionWave(neos),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const Expanded(
-                              flex: 5,
-                              child: Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                  vertical: 6,
+                if (gameMode)
+                  Column(
+                    children: [
+                      _buildTopPanel(neos),
+                      Expanded(
+                        child: SafeArea(
+                          top: false,
+                          bottom: false,
+                          child: Flex(
+                            direction:
+                                MediaQuery.orientationOf(context) ==
+                                    Orientation.landscape
+                                ? Axis.horizontal
+                                : Axis.vertical,
+                            children: [
+                              Expanded(
+                                flex: 6,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    _portal(neos),
+                                    IgnorePointer(
+                                      child: _buildConnectionWave(neos),
+                                    ),
+                                  ],
                                 ),
-                                child: MiniGames(),
                               ),
-                            ),
-                          ],
+                              const Expanded(
+                                flex: 5,
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 6,
+                                  ),
+                                  child: MiniGames(),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
+                      _buildBottomPanel(neos),
+                    ],
+                  )
+                else ...[
+                  _portal(neos),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildTopPanel(neos),
+                  ),
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildBottomPanel(neos),
+                  ),
+                  IgnorePointer(child: _buildConnectionWave(neos)),
+                ],
+                if (defaultTargetPlatform == TargetPlatform.iOS)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: IslandComets(
+                      online: _onlineIsland,
+                      first: neos.iceBlue,
+                      second: neos.electricPurple,
                     ),
-                    _buildBottomPanel(neos),
-                  ],
-                )
-              else ...[
-                _portal(neos),
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: _buildTopPanel(neos),
-                ),
-                Positioned(
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  child: _buildBottomPanel(neos),
-                ),
-                IgnorePointer(child: _buildConnectionWave(neos)),
+                  ),
+                if (_resetting)
+                  const Positioned.fill(
+                    child: ModalBarrier(
+                      dismissible: false,
+                      color: Colors.black54,
+                    ),
+                  ),
               ],
-              if (defaultTargetPlatform == TargetPlatform.iOS)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: IslandComets(
-                    online: _onlineIsland,
-                    first: neos.iceBlue,
-                    second: neos.electricPurple,
-                  ),
-                ),
-              if (_resetting)
-                const Positioned.fill(
-                  child: ModalBarrier(
-                    dismissible: false,
-                    color: Colors.black54,
-                  ),
-                ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1213,6 +1245,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
         return Center(
           child: Opacity(
+            key: const Key('vpn-start-wave'),
             opacity: 1.0 - _connectionWaveController.value,
             child: Transform.scale(
               scale: 0.5 + _connectionWaveController.value * 2.5,
@@ -1244,4 +1277,22 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   bool get _isConnecting => context.read<VPNBloc>().state.isConnecting;
   VPNServer? get _currentServer => context.read<VPNBloc>().state.currentServer;
   List<VPNServer> get _currentServers => context.read<VPNBloc>().state.servers;
+}
+
+/// Child animations stay mounted during the diagnostic, so neither navigation
+/// nor hit testing is changed by pausing their tickers.
+class _VpnStartMotionScope extends StatelessWidget {
+  const _VpnStartMotionScope({
+    required this.iosDiagnostic,
+    required this.child,
+  });
+
+  final bool iosDiagnostic;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => BlocSelector<VPNBloc, VPNState, bool>(
+    selector: (state) => iosDiagnostic && state.isConnecting,
+    builder: (_, paused) => TickerMode(enabled: !paused, child: child),
+  );
 }
