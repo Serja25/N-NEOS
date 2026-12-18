@@ -38,7 +38,7 @@ import Security
               controller.beginManualDisconnect()
               result(true)
             case "finishManualDisconnect":
-              await controller.finishManualDisconnect(stopped: call.arguments as? Bool ?? false)
+              controller.finishManualDisconnect(stopped: call.arguments as? Bool ?? false)
               result(true)
             default:
               result(FlutterMethodNotImplemented)

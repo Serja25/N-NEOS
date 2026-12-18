@@ -1,4 +1,5 @@
 import ActivityKit
+import Dispatch
 import NetworkExtension
 import UIKit
 
@@ -7,17 +8,17 @@ import UIKit
 final class NeosLiveActivityController {
   static let shared = NeosLiveActivityController()
   private let preference = "neos.liveActivityEnabled"
+  private let worker = NeosActivityWorker()
   private var observers: [NSObjectProtocol] = []
   // Retain our managers so their connection state can be observed.
   private var managers: [NETunnelProviderManager] = []
   private var revision = 0
-  private var ending: Set<String> = []
-  private var sessionWasActive = false
+  private var loadingPreferences = false
   private var manualStops = 0
-  private var published: (id: String, state: NeosActivityConnectionState)?
-  private var updating = false
-  private var pendingUpdate: (activity: Activity<NeosActivityAttributes>,
-                              content: ActivityContent<NeosActivityConnectionState>)?
+  private var sessionEpoch = 0
+  private var queuedDisable = false
+  private var pending: NeosActivitySnapshot?
+  private var draining = false
 
   var isEnabled: Bool {
     UserDefaults.standard.object(forKey: preference) as? Bool ?? true
@@ -26,7 +27,8 @@ final class NeosLiveActivityController {
   func setEnabled(_ enabled: Bool) {
     guard enabled != isEnabled else { return }
     UserDefaults.standard.set(enabled, forKey: preference)
-    sessionWasActive = false
+    sessionEpoch += 1
+    queuedDisable = false
     refresh()
   }
 
@@ -34,14 +36,14 @@ final class NeosLiveActivityController {
     manualStops += 1
   }
 
-  func finishManualDisconnect(stopped: Bool) async {
-    if stopped {
-      // Ignore loss transitions for a stop explicitly requested by NEOS.
-      published = nil
-      sessionWasActive = false
-      await endActivities()
-    }
+  func finishManualDisconnect(stopped: Bool) {
     manualStops = max(0, manualStops - 1)
+    if stopped {
+      // Mark the session as ended before refreshing; Flutter never waits
+      // for ActivityKit while the VPN is being turned off.
+      sessionEpoch += 1
+      submit(status: nil)
+    }
     refresh()
   }
 
@@ -59,16 +61,32 @@ final class NeosLiveActivityController {
 
   private func refresh() {
     revision += 1
-    let token = revision
-    if !isEnabled || !ActivityAuthorizationInfo().areActivitiesEnabled {
-      Task { await endActivities() }
+    if !isEnabled {
+      // If the user disabled the comet, clean it up once, not on every
+      // VPN notification. Even the cleanup stays off the main thread.
+      if !queuedDisable {
+        queuedDisable = true
+        submit(status: nil)
+      }
       return
     }
+    loadStatus()
+  }
 
+  private func loadStatus() {
+    guard isEnabled, !loadingPreferences else { return }
+    loadingPreferences = true
+    let token = revision
     NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, error in
       Task { @MainActor in
-        guard let self, self.revision == token, error == nil,
-              let bundleID = Bundle.main.bundleIdentifier else { return }
+        guard let self else { return }
+        self.loadingPreferences = false
+        guard self.isEnabled else { return }
+        guard self.revision == token else {
+          self.loadStatus() // Coalesce a burst into one fresh snapshot.
+          return
+        }
+        guard error == nil, let bundleID = Bundle.main.bundleIdentifier else { return }
         self.managers = (managers ?? []).filter {
           ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier ==
             bundleID + ".WireGuardTunnel"
@@ -82,94 +100,135 @@ final class NeosLiveActivityController {
         } else {
           status = .lost
         }
-
-        let running = Activity<NeosActivityAttributes>.activities.filter {
-          !self.ending.contains($0.id) && $0.activityState != .dismissed && $0.activityState != .ended
-        }
-        if status == .lost, self.manualStops > 0 {
-          self.sessionWasActive = false
-          self.published = nil
-          await self.endActivities()
-          return
-        }
-        let expiry = Date().addingTimeInterval(30 * 60)
-        if let current = running.first {
-          // Keep the requested state across overlapping status callbacks; the
-          // ActivityKit snapshot may lag while an update is being delivered.
-          var state = self.published.flatMap { $0.id == current.id ? $0.state : nil }
-            ?? current.content.state
-          if state.status == .lost && status != .lost {
-            // A new connection after a terminal loss uses the saved mode.
-            state = self.connectionState(status)
-            self.published = (current.id, state)
-            self.sessionWasActive = true
-            await self.update(current, state: state, expiry: expiry)
-            return
-          }
-          if status == .lost {
-            // Keep the red comet visible, but do not assume the VPN is up.
-            // If Runner is suspended, iOS delivers no guaranteed update.
-            self.sessionWasActive = false
-          } else {
-            self.sessionWasActive = true
-          }
-          let changed = state.observe(status)
-          self.published = (current.id, state)
-          guard changed || current.activityState == .stale else { return }
-          await self.update(current, state: state, expiry: expiry)
-        } else if status == .lost {
-          self.sessionWasActive = false
-          self.published = nil
-        } else if self.manualStops == 0, !self.sessionWasActive,
-                  UIApplication.shared.applicationState == .active {
-          // A new Activity starts only in the foreground. An existing one can
-          // update after minimizing if iOS delivers the VPN status event.
-          let state = self.connectionState(status)
-          do {
-            let activity = try Activity.request(
-              attributes: NeosActivityAttributes(),
-              content: .init(state: state, staleDate: expiry), pushType: nil)
-            self.published = (activity.id, state)
-            self.sessionWasActive = true
-          } catch {
-            // Live Activities are presentation only: never affect the tunnel.
-            NSLog("[NEOS] Could not start VPN Live Activity")
-          }
-        }
+        self.submit(status: status)
       }
     }
   }
 
-  private func connectionState(_ status: NeosActivityTunnelStatus) -> NeosActivityConnectionState {
-    // Capture the saved Flutter portal style per session.
-    let portalMotion = UserDefaults.standard.integer(forKey: "flutter.neos.motion")
-    return .init(status: status, style: NeosCometStyle(portalMotion: portalMotion))
+  fileprivate func canStartActivity(for snapshot: NeosActivitySnapshot) -> Bool {
+    revision == snapshot.revision && sessionEpoch == snapshot.epoch &&
+      manualStops == 0 && isEnabled && UIApplication.shared.applicationState == .active
   }
 
-  private func update(_ activity: Activity<NeosActivityAttributes>,
-                      state: NeosActivityConnectionState, expiry: Date) async {
-    // One writer to ActivityKit. During a flap, a newer state supersedes an
-    // update that has not been sent yet instead of replaying obsolete colors.
-    pendingUpdate = (activity, .init(state: state, staleDate: expiry))
-    guard !updating else { return }
-    updating = true
-    defer { updating = false }
-    while let next = pendingUpdate {
-      pendingUpdate = nil
-      guard !ending.contains(next.activity.id),
-            next.activity.activityState != .dismissed,
-            next.activity.activityState != .ended else { continue }
-      await next.activity.update(next.content)
+  private func submit(status: NeosActivityTunnelStatus?) {
+    pending = NeosActivitySnapshot(
+      enabled: isEnabled,
+      mayStart: UIApplication.shared.applicationState == .active,
+      revision: revision,
+      epoch: sessionEpoch,
+      manualStop: manualStops > 0,
+      status: status,
+      portalMotion: UserDefaults.standard.integer(forKey: "flutter.neos.motion"))
+    guard !draining else { return }
+    draining = true
+    Task { @MainActor in
+      // Only one snapshot in flight and one replacement pending. The main
+      // actor suspends while waiting; no thread is synchronously joined.
+      while let next = pending {
+        pending = nil
+        await worker.apply(next)
+      }
+      draining = false
+    }
+  }
+}
+
+fileprivate struct NeosActivitySnapshot: Sendable {
+  let enabled: Bool
+  let mayStart: Bool
+  let revision: Int
+  let epoch: Int
+  let manualStop: Bool
+  let status: NeosActivityTunnelStatus?
+  let portalMotion: Int
+}
+
+/// ActivityKit performs synchronous system IPC, including in its authorization
+/// initializer. Keep that work off UIKit and the cooperative executor pool.
+private final class NeosActivityExecutor: SerialExecutor, @unchecked Sendable {
+  private let queue = DispatchQueue(label: "neos.activitykit", qos: .utility)
+
+  func enqueue(_ job: UnownedJob) {
+    let executor = asUnownedSerialExecutor()
+    queue.async { job.runSynchronously(on: executor) }
+  }
+}
+
+@available(iOS 16.2, *)
+private actor NeosActivityWorker {
+  nonisolated private let executor = NeosActivityExecutor()
+  nonisolated var unownedExecutor: UnownedSerialExecutor {
+    executor.asUnownedSerialExecutor()
+  }
+
+  private var epoch = 0
+  private var published: (id: String, state: NeosActivityConnectionState)?
+  private var sessionWasActive = false
+
+  func apply(_ snapshot: NeosActivitySnapshot) async {
+    if !snapshot.enabled || snapshot.epoch != epoch ||
+        (snapshot.status == .lost && snapshot.manualStop) {
+      epoch = snapshot.epoch
+      sessionWasActive = false
+      published = nil
+      await endActivities()
+    }
+    guard snapshot.enabled, let status = snapshot.status,
+          !(status == .lost && snapshot.manualStop) else { return }
+
+    let running = Activity<NeosActivityAttributes>.activities.filter {
+      $0.activityState != .dismissed && $0.activityState != .ended
+    }
+    let expiry = Date().addingTimeInterval(30 * 60)
+    if let current = running.first {
+      var state = published.flatMap { $0.id == current.id ? $0.state : nil }
+        ?? current.content.state
+      if state.status == .lost && status != .lost {
+        // A new connection after a terminal loss uses the saved mode.
+        state = connectionState(status, portalMotion: snapshot.portalMotion)
+        published = (current.id, state)
+        sessionWasActive = true
+        await current.update(.init(state: state, staleDate: expiry))
+        return
+      }
+      sessionWasActive = status != .lost
+      let changed = state.observe(status)
+      published = (current.id, state)
+      guard changed || current.activityState == .stale else { return }
+      await current.update(.init(state: state, staleDate: expiry))
+    } else if status == .lost {
+      sessionWasActive = false
+      published = nil
+    } else if !snapshot.manualStop, !sessionWasActive, snapshot.mayStart {
+      // The authorization initializer is synchronous. Only call it when
+      // starting a new activity, on this worker, never on the main actor.
+      guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+      let stillForeground = await MainActor.run {
+        NeosLiveActivityController.shared.canStartActivity(for: snapshot)
+      }
+      guard stillForeground else { return }
+      let state = connectionState(status, portalMotion: snapshot.portalMotion)
+      do {
+        let activity = try Activity.request(
+          attributes: NeosActivityAttributes(),
+          content: .init(state: state, staleDate: expiry), pushType: nil)
+        published = (activity.id, state)
+        sessionWasActive = true
+      } catch {
+        // ActivityKit errors must never affect the tunnel.
+        NSLog("[NEOS] Could not start VPN Live Activity")
+      }
     }
   }
 
+  private func connectionState(_ status: NeosActivityTunnelStatus,
+                               portalMotion: Int) -> NeosActivityConnectionState {
+    .init(status: status, style: NeosCometStyle(portalMotion: portalMotion))
+  }
+
   private func endActivities() async {
-    let activities = Activity<NeosActivityAttributes>.activities.filter { !ending.contains($0.id) }
-    ending.formUnion(activities.map { $0.id })
-    if let pendingUpdate, ending.contains(pendingUpdate.activity.id) { self.pendingUpdate = nil }
-    for activity in activities {
+    for activity in Activity<NeosActivityAttributes>.activities {
       await activity.end(nil, dismissalPolicy: .immediate)
-      ending.remove(activity.id)
     }
   }
 }

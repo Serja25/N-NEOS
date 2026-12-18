@@ -13,7 +13,7 @@ enum NeosCometStyle: Int, Codable, Hashable, CaseIterable {
   }
 }
 
-enum NeosActivityTunnelStatus: String, Codable, Hashable {
+enum NeosActivityTunnelStatus: String, Codable, Hashable, Sendable {
   case connecting
   case connected
   case lost
