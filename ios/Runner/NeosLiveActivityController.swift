@@ -1,5 +1,4 @@
 import ActivityKit
-import Dispatch
 import NetworkExtension
 import UIKit
 
@@ -143,24 +142,10 @@ fileprivate struct NeosActivitySnapshot: Sendable {
   let portalMotion: Int
 }
 
-/// ActivityKit performs synchronous system IPC, including in its authorization
-/// initializer. Keep that work off UIKit and the cooperative executor pool.
-private final class NeosActivityExecutor: SerialExecutor, @unchecked Sendable {
-  private let queue = DispatchQueue(label: "neos.activitykit", qos: .utility)
-
-  func enqueue(_ job: UnownedJob) {
-    let executor = asUnownedSerialExecutor()
-    queue.async { job.runSynchronously(on: executor) }
-  }
-}
-
+/// ActivityKit performs synchronous IPC. Keep it on this worker actor, never
+/// on the main actor. The controller submits at most one call at a time.
 @available(iOS 16.2, *)
 private actor NeosActivityWorker {
-  nonisolated private let executor = NeosActivityExecutor()
-  nonisolated var unownedExecutor: UnownedSerialExecutor {
-    executor.asUnownedSerialExecutor()
-  }
-
   private var epoch = 0
   private var published: (id: String, state: NeosActivityConnectionState)?
   private var sessionWasActive = false
