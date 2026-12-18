@@ -11,6 +11,7 @@ import 'package:neos/core/appearance.dart';
 
 import 'core/constants/app_constants.dart';
 import 'core/theme/app_theme.dart';
+import 'core/widgets/first_launch_splash.dart';
 import 'features/auth/presentation/bloc/auth_bloc.dart';
 import 'features/auth/presentation/screens/login_screen.dart';
 import 'features/auth/presentation/screens/register_screen.dart';
@@ -27,7 +28,8 @@ import 'features/vpn/presentation/screens/reactor_home_screen.dart';
 import 'injection_container.dart' as di;
 
 class App extends StatelessWidget {
-  const App({super.key});
+  const App({super.key, this.showFirstLaunchSplash = false});
+  final bool showFirstLaunchSplash;
 
   @override
   Widget build(BuildContext context) {
@@ -59,6 +61,10 @@ class App extends StatelessWidget {
             GlobalCupertinoLocalizations.delegate,
           ],
           routerConfig: _router,
+          builder: showFirstLaunchSplash
+              ? (_, child) =>
+                    FirstLaunchSplash(child: child ?? const SizedBox.shrink())
+              : null,
         ),
       ),
     );

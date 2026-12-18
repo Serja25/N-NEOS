@@ -6,23 +6,22 @@ part of 'subscription.dart';
 // JsonSerializableGenerator
 // **************************************************************************
 
-_$SubscriptionPlanImpl _$$SubscriptionPlanImplFromJson(
-        Map<String, dynamic> json) =>
-    _$SubscriptionPlanImpl(
+_SubscriptionPlan _$SubscriptionPlanFromJson(Map<String, dynamic> json) =>
+    _SubscriptionPlan(
       id: json['id'] as String,
       name: json['name'] as String,
       description: json['description'] as String,
       priceMonthly: (json['priceMonthly'] as num).toDouble(),
       priceYearly: (json['priceYearly'] as num).toDouble(),
       deviceLimit: (json['deviceLimit'] as num).toInt(),
-      features:
-          (json['features'] as List<dynamic>).map((e) => e as String).toList(),
+      features: (json['features'] as List<dynamic>)
+          .map((e) => e as String)
+          .toList(),
       isPopular: json['isPopular'] as bool,
       sortOrder: (json['sortOrder'] as num).toInt(),
     );
 
-Map<String, dynamic> _$$SubscriptionPlanImplToJson(
-        _$SubscriptionPlanImpl instance) =>
+Map<String, dynamic> _$SubscriptionPlanToJson(_SubscriptionPlan instance) =>
     <String, dynamic>{
       'id': instance.id,
       'name': instance.name,
@@ -35,9 +34,8 @@ Map<String, dynamic> _$$SubscriptionPlanImplToJson(
       'sortOrder': instance.sortOrder,
     };
 
-_$UserSubscriptionImpl _$$UserSubscriptionImplFromJson(
-        Map<String, dynamic> json) =>
-    _$UserSubscriptionImpl(
+_UserSubscription _$UserSubscriptionFromJson(Map<String, dynamic> json) =>
+    _UserSubscription(
       id: json['id'] as String,
       userId: json['userId'] as String,
       planId: json['planId'] as String,
@@ -55,8 +53,7 @@ _$UserSubscriptionImpl _$$UserSubscriptionImplFromJson(
       transactionId: json['transactionId'] as String?,
     );
 
-Map<String, dynamic> _$$UserSubscriptionImplToJson(
-        _$UserSubscriptionImpl instance) =>
+Map<String, dynamic> _$UserSubscriptionToJson(_UserSubscription instance) =>
     <String, dynamic>{
       'id': instance.id,
       'userId': instance.userId,
@@ -79,21 +76,20 @@ const _$SubscriptionStatusEnumMap = {
   SubscriptionStatus.trialing: 'trialing',
 };
 
-_$PromoCodeImpl _$$PromoCodeImplFromJson(Map<String, dynamic> json) =>
-    _$PromoCodeImpl(
-      code: json['code'] as String,
-      description: json['description'] as String,
-      type: $enumDecode(_$PromoTypeEnumMap, json['type']),
-      value: (json['value'] as num).toDouble(),
-      expiresAt: json['expiresAt'] == null
-          ? null
-          : DateTime.parse(json['expiresAt'] as String),
-      usageLimit: (json['usageLimit'] as num?)?.toInt(),
-      usedCount: (json['usedCount'] as num).toInt(),
-      isValid: json['isValid'] as bool,
-    );
+_PromoCode _$PromoCodeFromJson(Map<String, dynamic> json) => _PromoCode(
+  code: json['code'] as String,
+  description: json['description'] as String,
+  type: $enumDecode(_$PromoTypeEnumMap, json['type']),
+  value: (json['value'] as num).toDouble(),
+  expiresAt: json['expiresAt'] == null
+      ? null
+      : DateTime.parse(json['expiresAt'] as String),
+  usageLimit: (json['usageLimit'] as num?)?.toInt(),
+  usedCount: (json['usedCount'] as num).toInt(),
+  isValid: json['isValid'] as bool,
+);
 
-Map<String, dynamic> _$$PromoCodeImplToJson(_$PromoCodeImpl instance) =>
+Map<String, dynamic> _$PromoCodeToJson(_PromoCode instance) =>
     <String, dynamic>{
       'code': instance.code,
       'description': instance.description,
