@@ -21,6 +21,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:neos/core/theme/app_theme.dart';
+import 'package:neos/core/widgets/first_launch_splash.dart';
 
 import '../../data/vpn_service.dart';
 import '../../data/phone_profiles.dart';
@@ -537,45 +538,47 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
               ),
             ),
           ),
-          IgnorePointer(
-            child: gameMode || portalMotion != 0
-                ? FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: SizedBox.square(
-                      dimension: 300,
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Positioned.fill(
-                            child: CustomPaint(
-                              painter: portalMotion != 0
-                                  ? MotionArt(
-                                      _reactorController,
-                                      portalMotion,
-                                      _isOnline
-                                          ? neos.iceBlue
-                                          : neos.electricPurple,
-                                      _isOnline
-                                          ? neos.electricPurple
-                                          : neos.iceBlue,
-                                    )
-                                  : DotPortal(
-                                      _reactorController,
-                                      _isOnline
-                                          ? neos.iceBlue
-                                          : neos.electricPurple,
-                                      _isOnline
-                                          ? neos.electricPurple
-                                          : neos.iceBlue,
-                                    ),
+          FirstLaunchPortalAnchor(
+            child: IgnorePointer(
+              child: gameMode || portalMotion != 0
+                  ? FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: SizedBox.square(
+                        dimension: 300,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Positioned.fill(
+                              child: CustomPaint(
+                                painter: portalMotion != 0
+                                    ? MotionArt(
+                                        _reactorController,
+                                        portalMotion,
+                                        _isOnline
+                                            ? neos.iceBlue
+                                            : neos.electricPurple,
+                                        _isOnline
+                                            ? neos.electricPurple
+                                            : neos.iceBlue,
+                                      )
+                                    : DotPortal(
+                                        _reactorController,
+                                        _isOnline
+                                            ? neos.iceBlue
+                                            : neos.electricPurple,
+                                        _isOnline
+                                            ? neos.electricPurple
+                                            : neos.iceBlue,
+                                      ),
+                              ),
                             ),
-                          ),
-                          _buildCore(_isOnline, _isConnecting, neos),
-                        ],
+                            _buildCore(_isOnline, _isConnecting, neos),
+                          ],
+                        ),
                       ),
-                    ),
-                  )
-                : _buildEnergyPortal(neos),
+                    )
+                  : _buildEnergyPortal(neos),
+            ),
           ),
           BlocBuilder<VPNBloc, VPNState>(
             builder: (context, state) => Semantics(

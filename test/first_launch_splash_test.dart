@@ -59,7 +59,14 @@ void main() {
       final portal = find.byKey(_portal);
       final routeElement = tester.element(portal);
       expect(portal.hitTestable(), findsNothing);
-      await tester.pump(const Duration(milliseconds: 1650));
+      await tester.pump(const Duration(milliseconds: 1910));
+      final splashPortal = find.byKey(const Key('first-launch-portal'));
+      expect(splashPortal, findsOneWidget);
+      expect(
+        tester.getRect(splashPortal).center,
+        tester.getRect(portal).center,
+      );
+      await tester.pump(const Duration(milliseconds: 390));
       expect(find.byKey(_splash), findsNothing);
       expect(tester.element(portal), same(routeElement));
       expect(portal.hitTestable(), findsOneWidget);
@@ -133,7 +140,7 @@ void main() {
       ),
       findsNothing,
     );
-    await tester.pump(const Duration(milliseconds: 1650));
+    await tester.pump(const Duration(milliseconds: 2300));
     expect(overlay, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
