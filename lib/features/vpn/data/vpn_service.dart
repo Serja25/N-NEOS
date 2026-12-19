@@ -138,6 +138,9 @@ class VPNService {
   static String? _lastActiveProtocol;
   static bool _refreshingStatus = false;
   static int _statusRevision = 0;
+  static bool _starting = false;
+  static int _startGeneration = 0;
+  static const _statusTimeout = Duration(seconds: 3);
 
   static Future<bool> initialize() async {
     if (!Platform.isIOS && !Platform.isAndroid) return false;
@@ -281,17 +284,22 @@ class VPNService {
   }
 
   static Future<bool> connect() async {
-    final profile = await _storage.read(key: _profileKey);
-    if (profile == null || profile.trim().isEmpty) {
-      throw PlatformException(
-        code: 'missing_profile',
-        message: 'Сначала отсканируйте QR-код сервера.',
-      );
-    }
-
-    _publish(VPNStatus.connecting);
+    if (_starting) return true;
+    final generation = ++_startGeneration;
+    _starting = true;
     try {
-      if (!await _tunnel.prepare()) {
+      final profile = await _storage.read(key: _profileKey);
+      if (generation != _startGeneration) return false;
+      if (profile == null || profile.trim().isEmpty) {
+        throw PlatformException(
+          code: 'missing_profile',
+          message: 'Сначала отсканируйте QR-код сервера.',
+        );
+      }
+      _publish(VPNStatus.connecting);
+      final allowed = await _tunnel.prepare();
+      if (generation != _startGeneration) return false;
+      if (!allowed) {
         _publish(VPNStatus.disconnected);
         return false;
       }
@@ -300,15 +308,19 @@ class VPNService {
         final args = Map<String, dynamic>.from(awg)..remove('parameters');
         args['neosAwg'] = awg;
         args['neosMode'] = 'awg';
-        await const MethodChannel('flutter_wireguard_tunnel')
+        final started = await const MethodChannel('flutter_wireguard_tunnel')
             .invokeMethod<bool>('up', args);
-        await _refreshStatus();
-        return _lastStatus == VPNStatus.connected;
+        if (generation != _startGeneration) return false;
+        if (started == false) {
+          throw PlatformException(code: 'vpn_start_failed');
+        }
+        return true;
       }
       final wg = WireGuardConfig.parse(profile);
       final pair = Platform.isIOS
           ? (await _pairsMap())[await _pairId(wg)]
           : null;
+      if (generation != _startGeneration) return false;
       if (pair == null || pair['mode'] == 'wg') {
         await _tunnel.start(wg);
       } else {
@@ -316,15 +328,23 @@ class VPNService {
         final args = wg.toMap()..removeWhere((_, v) => v == null);
         args['neosAwg'] = awg;
         args['neosMode'] = pair['mode'];
-        await const MethodChannel('flutter_wireguard_tunnel')
+        final started = await const MethodChannel('flutter_wireguard_tunnel')
             .invokeMethod<bool>('up', args);
+        if (generation != _startGeneration) return false;
+        if (started == false) {
+          throw PlatformException(code: 'vpn_start_failed');
+        }
       }
-      await _refreshStatus();
-      return _lastStatus == VPNStatus.connected;
+      return generation == _startGeneration;
     } catch (error) {
+      if (generation != _startGeneration) return false;
       final message = _userFacingError(error);
       _publish(VPNStatus.failed, error: message);
       throw PlatformException(code: 'vpn_start_failed', message: message);
+    } finally {
+      _starting = false;
+      // The next poll reconciles any native status that arrived during start.
+      unawaited(_refreshStatus());
     }
   }
 
@@ -341,6 +361,7 @@ class VPNService {
   }
 
   static Future<bool> disconnect() async {
+    _startGeneration++;
     try {
       await _stopTunnel();
       _publish(VPNStatus.disconnected);
@@ -392,16 +413,19 @@ class VPNService {
   }
 
   static Future<void> _refreshStatus() async {
-    if (!_isInitialized || _refreshingStatus) return;
+    if (!_isInitialized || _refreshingStatus || _starting) return;
     _refreshingStatus = true;
     final revision = _statusRevision;
     try {
-      final tunnelState = await _tunnel.state();
-      if (revision != _statusRevision) return;
+      final tunnelState = await _tunnel.state().timeout(_statusTimeout);
+      if (_starting || revision != _statusRevision) return;
       final stateName = tunnelState.toString().split('.').last.toLowerCase();
       if (stateName == 'up' || stateName == 'connected') {
-        final protocol = await _readActiveProtocol();
-        if (revision == _statusRevision) {
+        final protocol = await _readActiveProtocol().timeout(
+          _statusTimeout,
+          onTimeout: () => null,
+        );
+        if (!_starting && revision == _statusRevision) {
           _publish(VPNStatus.connected, activeProtocol: protocol);
         }
       } else if (stateName == 'connecting' || stateName == 'reasserting') {
@@ -411,10 +435,8 @@ class VPNService {
       }
     } catch (error) {
       debugPrint('VPN status update failed: $error');
-      if (revision != _statusRevision) return;
-      if (_lastStatus != VPNStatus.failed) {
-        _publish(VPNStatus.disconnected);
-      }
+      if (_starting || revision != _statusRevision) return;
+      // A failed status read is not proof the tunnel disconnected.
     } finally {
       _refreshingStatus = false;
     }

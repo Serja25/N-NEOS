@@ -12,10 +12,22 @@ part 'vpn_state.dart';
 class VPNBloc extends Bloc<VPNEvent, VPNState> {
   StreamSubscription<Map<String, dynamic>>? _statusSubscription;
 
-  VPNBloc() : super(const VPNState()) {
-    on<VPNLocalReset>(
-      (event, emit) => emit(const VPNState(isInitialized: true)),
-    );
+  final Future<bool> Function() _connect;
+  final Future<bool> Function() _disconnect;
+  int _operation = 0;
+  bool _connectPending = false;
+  bool _disconnectPending = false;
+
+  VPNBloc({
+    Future<bool> Function()? connect,
+    Future<bool> Function()? disconnect,
+  }) : _connect = connect ?? VPNService.connect,
+       _disconnect = disconnect ?? VPNService.disconnect,
+       super(const VPNState()) {
+    on<VPNLocalReset>((event, emit) {
+      _operation++;
+      emit(const VPNState(isInitialized: true));
+    });
     on<VPNInitialize>(_onInitialize);
     on<VPNConnect>(_onConnect);
     on<VPNProfileImported>(_onProfileImported);
@@ -63,6 +75,9 @@ class VPNBloc extends Bloc<VPNEvent, VPNState> {
   }
 
   Future<void> _onConnect(VPNConnect event, Emitter<VPNState> emit) async {
+    if (_connectPending || _disconnectPending) return;
+    _connectPending = true;
+    final operation = ++_operation;
     emit(
       state.copyWith(
         status: VPNStatus.connecting,
@@ -71,8 +86,9 @@ class VPNBloc extends Bloc<VPNEvent, VPNState> {
       ),
     );
     try {
-      final connected = await VPNService.connect();
-      if (!connected) {
+      final accepted = await _connect();
+      if (operation != _operation || emit.isDone) return;
+      if (!accepted) {
         emit(
           state.copyWith(
             status: VPNStatus.disconnected,
@@ -82,10 +98,13 @@ class VPNBloc extends Bloc<VPNEvent, VPNState> {
       }
       // Status will be updated via event stream
     } catch (e) {
+      if (operation != _operation || emit.isDone) return;
       final message = e is PlatformException && e.message != null
           ? e.message!
           : e.toString();
       emit(state.copyWith(status: VPNStatus.failed, error: message));
+    } finally {
+      _connectPending = false;
     }
   }
 
@@ -97,8 +116,18 @@ class VPNBloc extends Bloc<VPNEvent, VPNState> {
     VPNDisconnect event,
     Emitter<VPNState> emit,
   ) async {
-    await VPNService.disconnect();
-    emit(state.copyWith(status: VPNStatus.disconnected, currentServer: null));
+    if (_disconnectPending) return;
+    _disconnectPending = true;
+    final operation = ++_operation;
+    try {
+      final stopped = await _disconnect();
+      if (operation != _operation || emit.isDone) return;
+      if (stopped) {
+        emit(state.copyWith(status: VPNStatus.disconnected, clearError: true));
+      }
+    } finally {
+      _disconnectPending = false;
+    }
   }
 
   Future<void> _onToggle(VPNToggle event, Emitter<VPNState> emit) async {
