@@ -174,6 +174,8 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     super.dispose();
   }
 
+  int? _lastConnectTapMs;
+
   void _onConnectPressed(BuildContext context, VPNState state) {
     if (state.isConnected) {
       context.read<VPNBloc>().add(VPNDisconnect());
@@ -181,6 +183,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       if (state.selectedServer == null) {
         _settings();
       } else {
+        if (_useStaticIosStart) {
+          _lastConnectTapMs = DateTime.now().millisecondsSinceEpoch;
+        }
         _triggerConnectionAnimation();
         context.read<VPNBloc>().add(VPNConnect());
       }
@@ -1022,16 +1027,36 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
   bool _resetting = false;
   Future<void> _settings() async {
+    final tap = _lastConnectTapMs;
+    final timing = tap == null ? null : _readStartTiming(tap);
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
         builder: (_) => AppleSettings(
+          startTiming: timing,
           inbox: _inbox,
           onProfiles: _openProfiles,
           onScan: _scanServerProfile,
         ),
       ),
     );
+  }
+
+  Future<String?> _readStartTiming(int tap) async {
+    try {
+      final metrics = await const MethodChannel('flutter_wireguard_tunnel')
+          .invokeMapMethod<String, int>('neosStartTiming');
+      final received = metrics?['received'];
+      if (received == null || received < tap) return null;
+      final before = metrics?['before'];
+      final call = metrics?['call'];
+      return 'Tap → iOS: ${received - tap} ms · '
+          'iOS → start: ${before ?? "?"} ms · startVPN: ${call ?? "?"} ms';
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
   }
 
   Future<void> _reset() async {

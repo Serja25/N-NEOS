@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,6 +64,46 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(bloc.close);
   });
+
+  testWidgets('iPhone portal timings appear in Settings after a tap', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    const channel = MethodChannel('flutter_wireguard_tunnel');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var timingReads = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'neosStartTiming') return null;
+      timingReads++;
+      return {
+        'received': DateTime.now().millisecondsSinceEpoch,
+        'before': 50,
+        'call': 987,
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final bloc = VPNBloc(connect: () async => true);
+    bloc.add(const VPNProfileImported(server));
+    await tester.pumpWidget(
+      BlocProvider.value(
+        value: bloc,
+        child: const MaterialApp(home: ReactorHomeScreen()),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.byKey(const Key('portal')));
+    await tester.pump();
+    expect(timingReads, 0);
+    await tester.tap(find.byKey(const Key('settings')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(timingReads, 1);
+    expect(find.textContaining('startVPN: 987 ms'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(bloc.close);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   test('Late negative start cannot undo an intentional disconnect', () async {
     final nativeStart = Completer<bool>();

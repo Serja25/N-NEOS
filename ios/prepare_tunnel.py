@@ -124,6 +124,21 @@ def patch_host(text):
   }
 
   private func stop(""")
+    # Local diagnostic only: timestamps/durations, never tunnel arguments.
+    text = text.replace("  private var requestID = 0", """  private var startTiming = [String: Int]()
+  private var requestID = 0""")
+    text = text.replace('    case "neosActiveProtocol":', """    case "neosStartTiming":
+      result(startTiming)
+    case "neosActiveProtocol":""")
+    text = text.replace("    let token = requestID", """    let nativeUp = DispatchTime.now().uptimeNanoseconds
+    startTiming = ["received": Int(Date().timeIntervalSince1970 * 1000)]
+    let token = requestID""", 1)
+    text = text.replace("            try manager.connection.startVPNTunnel(options: options)", """            let begin = DispatchTime.now().uptimeNanoseconds
+            self.startTiming["before"] = Int((begin - nativeUp) / 1_000_000)
+            defer {
+              self.startTiming["call"] = Int((DispatchTime.now().uptimeNanoseconds - begin) / 1_000_000)
+            }
+            try manager.connection.startVPNTunnel(options: options)""")
     return text.replace("    proto.serverAddress = name",
                         '    proto.serverAddress = name\n    proto.disconnectOnSleep = false\n    proto.providerConfiguration = ["neosResumeID": UUID().uuidString]')
 

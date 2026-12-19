@@ -21,7 +21,9 @@ class AppleSettings extends StatelessWidget {
     required this.inbox,
     required this.onProfiles,
     required this.onScan,
+    this.startTiming,
   });
+  final Future<String?>? startTiming;
   final PhoneProfiles inbox;
   final VoidCallback onProfiles;
   final VoidCallback onScan;
@@ -118,6 +120,13 @@ class AppleSettings extends StatelessWidget {
               'Choose a server or scan a QR code.',
             ),
           ),
+          if (startTiming != null)
+            FutureBuilder<String?>(
+              future: startTiming,
+              builder: (_, snapshot) => snapshot.data == null
+                  ? const SizedBox.shrink()
+                  : _Note(snapshot.data!),
+            ),
           _Heading(tr('Внешний вид', 'Appearance')),
           _Group([
             _Row(
