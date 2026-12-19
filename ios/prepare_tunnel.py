@@ -139,6 +139,77 @@ def patch_host(text):
               self.startTiming["call"] = Int((DispatchTime.now().uptimeNanoseconds - begin) / 1_000_000)
             }
             try manager.connection.startVPNTunnel(options: options)""")
+    # Polling should not create fresh NEVPNConnection objects every two seconds.
+    # Leave explicit prepare/up/down on their existing fresh-manager path.
+    text = text.replace("  private var requestID = 0", """  private var requestID = 0
+  private var readManager: NETunnelProviderManager?
+  private var readManagerLoaded = false
+  private var readManagerLoading = false
+  private var readGeneration = 0
+  private var readConfigObserver: NSObjectProtocol?
+
+  deinit {
+    if let observer = readConfigObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
+  }
+
+  private func invalidateStatusManager() {
+    readGeneration += 1
+    readManagerLoaded = false
+    readManager = nil
+  }
+
+  private func withStatusManager(
+    _ result: @escaping FlutterResult,
+    _ body: @escaping (NETunnelProviderManager?) -> Void
+  ) {
+    // Method calls arrive on Flutter's platform thread. The observer and
+    // loadManager completion also run on main.
+    if readConfigObserver == nil {
+      readConfigObserver = NotificationCenter.default.addObserver(
+        forName: .NEVPNConfigurationChange, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.invalidateStatusManager()
+      }
+    }
+    if readManagerLoaded {
+      body(readManager)
+      return
+    }
+    guard !readManagerLoading else {
+      result(FlutterError(code: "vpn_status_busy", message: nil, details: nil))
+      return
+    }
+    readManagerLoading = true
+    let generation = readGeneration
+    loadManager { [weak self] manager, error in
+      guard let self = self else { return }
+      self.readManagerLoading = false
+      guard generation == self.readGeneration, error == nil else {
+        result(FlutterError(code: "vpn_status_unavailable", message: nil, details: nil))
+        return
+      }
+      self.readManager = manager
+      self.readManagerLoaded = true
+      body(manager)
+    }
+  }""")
+    # Explicit profile operations also clear the cache before returning;
+    # do not rely on notification delivery order across callbacks.
+    for method in ("prepare", "up", "down"):
+        call = "up(call, result)" if method == "up" else f"{method}(result)"
+        updated = call.replace("result)", """{ value in
+        self.invalidateStatusManager()
+        result(value)
+      })""")
+        marker = f'    case "{method}":\n      {call}'
+        assert text.count(marker) == 1
+        text = text.replace(marker, f'    case "{method}":\n      {updated}')
+    text = text.replace('    case "neosActiveProtocol":\n      loadManager { manager, _ in',
+                        '    case "neosActiveProtocol":\n      withStatusManager(result) { manager in')
+    text = text.replace('    case "state":\n      loadManager { manager, _ in',
+                        '    case "state":\n      withStatusManager(result) { manager in')
     return text.replace("    proto.serverAddress = name",
                         '    proto.serverAddress = name\n    proto.disconnectOnSleep = false\n    proto.providerConfiguration = ["neosResumeID": UUID().uuidString]')
 
