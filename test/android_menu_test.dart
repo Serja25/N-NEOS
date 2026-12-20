@@ -28,6 +28,14 @@ void main() {
     }
 
     Future<void> press(String label) async {
+      if (find.text(label).evaluate().isEmpty) {
+        await tester.dragUntilVisible(
+          find.text(label),
+          find.byType(ListView).last,
+          const Offset(0, -180),
+          maxIteration: 10,
+        );
+      }
       final target = find.text(label).first;
       await tester.ensureVisible(target);
       await tester.pump();

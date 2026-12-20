@@ -2,6 +2,10 @@ import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
 import 'apple_settings.dart';
+import 'android_update.dart';
+
+import 'package:package_info_plus/package_info_plus.dart';
+
 import 'island_comets.dart';
 import 'portal_game.dart';
 import 'mini_games.dart';
@@ -52,10 +56,38 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     }
   }
 
+  int? _offeredBuild;
   Future<void> _syncPhone() async {
     if (_inbox.busy || _resetting) return;
     await _inbox.sync();
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final update = _inbox.androidUpdate;
+    if (defaultTargetPlatform == TargetPlatform.android &&
+        update != null &&
+        update['build'] != _offeredBuild) {
+      try {
+        final installed = int.parse(
+          (await PackageInfo.fromPlatform()).buildNumber,
+        );
+        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+        if (validUpdate(update, installed)) {
+          _offeredBuild = update['build'];
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                tr('Доступно обновление НЕОСЬ', 'NEOS update available'),
+              ),
+              action: SnackBarAction(
+                label: tr('Настройки', 'Settings'),
+                onPressed: _settings,
+              ),
+            ),
+          );
+        }
+      } catch (_) {
+        /* Optional metadata must not interrupt profile sync. */
+      }
+    }
     if (_inbox.hasNewProfiles) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

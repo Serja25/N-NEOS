@@ -1,5 +1,7 @@
 import 'vpn_server_location.dart';
 
+import 'package:path_provider/path_provider.dart';
+
 import 'package:neos/core/appearance.dart';
 
 import 'dart:convert';
@@ -258,6 +260,45 @@ class PhoneProfiles extends ChangeNotifier {
     return false;
   }
 
+  Future<File> downloadAndroidUpdate(
+    int build,
+    int size,
+    void Function(int, int) progress,
+  ) async {
+    final token = _vault?['token'] as String?;
+    if (token == null ||
+        Uri.parse(_api.options.baseUrl).scheme != 'https' ||
+        size <= 0 ||
+        size > 250 * 1024 * 1024)
+      throw const FormatException();
+    final dir = Directory(
+      '${(await getTemporaryDirectory()).path}/neos-update',
+    );
+    await dir.create(recursive: true);
+    final file = File('${dir.path}/release.apk');
+    final cancel = CancelToken();
+    await _api.download(
+      'update/$build',
+      file.path,
+      cancelToken: cancel,
+      options: Options(
+        headers: {'Authorization': 'Bearer $token'},
+        followRedirects: false,
+        receiveTimeout: const Duration(minutes: 3),
+      ),
+      onReceiveProgress: (current, total) {
+        if (current > size || total > size)
+          cancel.cancel();
+        else
+          progress(current, size);
+      },
+    );
+    if (await file.length() != size) throw const FormatException();
+    return file;
+  }
+
+  Map<String, dynamic>? androidUpdate;
+
   Future<void>? _syncing;
   Future<void> sync({String? code}) {
     if (busy) return _syncing ?? Future<void>.value();
@@ -312,7 +353,10 @@ class PhoneProfiles extends ChangeNotifier {
           'X-Neos-Awg': '1',
         },
       );
+      androidUpdate = null;
       final response = await _api.get('profiles', options: options);
+      final meta = response.data['data']['androidUpdate'];
+      if (meta is Map<String, dynamic>) androidUpdate = meta;
       final received = List<Map<String, dynamic>>.from(
         response.data['data']['profiles'] as List,
       );

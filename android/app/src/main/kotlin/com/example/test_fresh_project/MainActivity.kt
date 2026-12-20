@@ -7,6 +7,10 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        MethodChannel(engine.dartExecutor.binaryMessenger,"neos/updates").setMethodCallHandler { call,result ->
+            if (call.method == "install") NeosUpdates.install(this, call.arguments as String, result)
+            else result.notImplemented()
+        }
         MethodChannel(engine.dartExecutor.binaryMessenger,"neos/awg").setMethodCallHandler { call,result ->
             when(call.method) {
                 "up" -> NeosVpnService.start(applicationContext, call.arguments as Map<*, *>, result)
