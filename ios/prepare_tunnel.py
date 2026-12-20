@@ -210,6 +210,87 @@ def patch_host(text):
                         '    case "neosActiveProtocol":\n      withStatusManager(result) { manager in')
     text = text.replace('    case "state":\n      loadManager { manager, _ in',
                         '    case "state":\n      withStatusManager(result) { manager in')
+    # Observe the same connection before asking iOS to start it.
+    start_begin = "          do {\n            let begin = DispatchTime.now()"
+    start_end = """          } catch {
+            self.fail(result, error)
+            return
+          }
+          self.wait(
+            for: manager.connection, status: .connected, timeout: Self.startTimeout
+          ) { reached in"""
+    assert text.count(start_begin) == text.count(start_end) == 1
+    text = text.replace(start_begin, """          self.observeStart(manager.connection, start: {
+            let begin = DispatchTime.now()""")
+    text = text.replace(start_end, """          }) { issue in""")
+    text = text.replace("            if reached {", "            if issue == nil {", 1)
+    text = text.replace("""              manager.connection.stopVPNTunnel()
+              self.fail(result, TunnelError.didNotConnect)""", """              if manager.connection.status != .disconnected && manager.connection.status != .invalid {
+                manager.connection.stopVPNTunnel()
+              }
+              result(issue)""", 1)
+    text = text.replace("  private func stop(", """  private func observeStart(
+    _ connection: NEVPNConnection,
+    start: () throws -> Void,
+    done: @escaping (FlutterError?) -> Void
+  ) {
+    var observer: NSObjectProtocol?
+    var timer: DispatchWorkItem?
+    var finished = false
+    var startedTransition = false
+    func finish(_ issue: FlutterError?) {
+      guard !finished else { return }
+      finished = true
+      timer?.cancel()
+      timer = nil
+      if let token = observer { NotificationCenter.default.removeObserver(token) }
+      observer = nil
+      done(issue)
+    }
+    func inspect(_ status: NEVPNStatus) {
+      guard !finished else { return }
+      switch status {
+      case .connected:
+        finish(nil)
+      case .connecting, .reasserting, .disconnecting:
+        startedTransition = true
+      case .invalid:
+        finish(FlutterError(code: "vpn_start_invalid", message: "iOS marked the VPN configuration invalid.", details: nil))
+      case .disconnected:
+        if startedTransition {
+          finish(FlutterError(code: "vpn_start_disconnected", message: "iOS stopped the VPN while it was connecting.", details: nil))
+        }
+      @unknown default:
+        break
+      }
+    }
+    observer = NotificationCenter.default.addObserver(
+      forName: .NEVPNStatusDidChange, object: connection, queue: .main
+    ) { _ in
+      let status = connection.status
+      // Retain the observed edge; do not complete inside a synchronous start.
+      DispatchQueue.main.async { inspect(status) }
+    }
+    do {
+      try start()
+    } catch {
+      finish(FlutterError(code: "vpn_start_rejected", message: "iOS rejected the VPN start request (code \\((error as NSError).code)).", details: nil))
+      return
+    }
+    let deadline = DispatchWorkItem {
+      if connection.status == .connected || connection.status == .invalid {
+        inspect(connection.status)
+      } else {
+        finish(FlutterError(code: "vpn_start_timeout", message: "VPN did not connect within 20 seconds.", details: nil))
+      }
+    }
+    timer = deadline
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.startTimeout, execute: deadline)
+    // Let any status notification captured during start run before the snapshot.
+    DispatchQueue.main.async { inspect(connection.status) }
+  }
+
+  private func stop(""", 1)
     return text.replace("    proto.serverAddress = name",
                         '    proto.serverAddress = name\n    proto.disconnectOnSleep = false\n    proto.providerConfiguration = ["neosResumeID": UUID().uuidString]')
 
