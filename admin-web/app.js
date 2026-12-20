@@ -101,6 +101,7 @@ async function apiRequest(path, { method = 'GET', body } = {}) {
 }
 
 function updateEnvironment() {
+  document.querySelector('#android-row').hidden = !liveMode;
   const pill = document.querySelector('#environment-pill');
   pill.textContent = liveMode ? 'ЗАЩИЩЁННЫЙ API' : 'ПРЕДПРОСМОТР';
   pill.classList.toggle('live', liveMode);
@@ -199,6 +200,7 @@ async function loadLiveData() {
 }
 
 function returnToPreview() {
+  document.querySelector('#android-dialog')?.close();
   inlineChecks.clear();
   if (sendDialog.open) sendDialog.close();
   apiToken = null;
@@ -1414,3 +1416,44 @@ document.querySelector('#users-table').addEventListener('click',event=>{
     }
   };
 });
+
+const otaDialog=document.querySelector('#android-dialog');
+const ota=id=>document.querySelector('#android-'+id);
+let otaInfo=null, otaEnabled=false;
+function clearAndroidLink(){
+  ota('link').hidden=true;
+  ota('file').removeAttribute('href');
+  ota('image').removeAttribute('src');
+  ota('copy').textContent='Скопировать ссылку';
+}
+async function loadAndroid(action){
+  const session=apiToken;
+  if(!session||!liveMode)return;
+  clearAndroidLink();
+  ota('enable').disabled=ota('qr').disabled=true;
+  ota('status').textContent='Проверяем сборку…';
+  try {
+    const response=await apiRequest('/admin/android',action?{method:'POST',body:{action,sha256:otaInfo.sha256}}:{});
+    if(!otaDialog.open||session!==apiToken)return;
+    if(!action)otaInfo=response.info;
+    if(!otaInfo)throw Error('На сервере нет подготовленной сборки.');
+    if(action==='qr'){
+      ota('file').href=response.url;
+      ota('image').src=response.qr;
+      ota('link').hidden=false;
+    }else otaEnabled=response.enabled;
+    ota('status').textContent='НЕОСЬ '+otaInfo.version+' · Сборка '+otaInfo.build+' · '+Math.ceil(otaInfo.size/1048576)+' МБ · '+(otaEnabled?'Выдача включена':'Выдача выключена');
+    ota('enable').textContent=otaEnabled?'Остановить выдачу':'Включить выдачу';
+    ota('enable').disabled=false;
+    ota('qr').disabled=!otaEnabled;
+  }catch(error){ota('status').textContent=error.message;}
+}
+ota('open').onclick=()=>{otaInfo=null;otaDialog.showModal();loadAndroid();};
+ota('close').onclick=()=>otaDialog.close();
+otaDialog.onclose=clearAndroidLink;
+ota('enable').onclick=()=>loadAndroid(otaEnabled?'disable':'enable');
+ota('qr').onclick=()=>loadAndroid('qr');
+ota('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(ota('file').href);ota('copy').textContent='Скопировано';}
+  catch{ota('status').textContent='Скопируйте адрес ссылки «Скачать APK».';}
+};

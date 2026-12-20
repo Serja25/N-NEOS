@@ -112,6 +112,7 @@
           </section>
 
           <section class="page" id="page-users">
+            <div style="margin-bottom:14px" id="android-row" hidden><button class="secondary-button" type="button" id="android-open">Обновление Android</button></div>
             <div class="page-heading"><div><div class="eyebrow">УЧЁТНЫЕ ЗАПИСИ</div><h1>Пользователи<span class="heading-mark">.</span></h1><p>Почта, привязанные телефоны и активации QR. <span id="directory-status">Список обновляется автоматически.</span></p></div><button id="add-user" type="button" class="primary-button">+ Добавить пользователя</button></div>
             <div class="toolbar"><div class="search-box"><span>⌕</span><input id="user-search" type="search" placeholder="Имя, почта, профиль, IP или сервер" /></div><div class="filter-label">Записей <b id="users-total">0</b> <span id="directory-counts"></span></div></div>
             <div class="presence-bar"><strong id="online-total" aria-live="polite"></strong><label><input id="online-only" type="checkbox"> Только в сети</label><small>В сети — обмен ключами за последние 3 минуты. Обновление каждые 8 секунд.</small></div>
@@ -256,6 +257,21 @@
         <div class="dialog-actions"><button type="button" class="secondary-button" data-close-user>Отмена</button><button type="submit" class="primary-button">Добавить</button></div>
       </form>
     </dialog>
+    <dialog id="android-dialog" class="dialog" style="max-width:min(420px,95vw);max-height:90dvh;overflow:auto">
+      <div class="dialog-top"><h2>Обновление Android</h2><button class="close-button" id="android-close" type="button" aria-label="Закрыть">×</button></div>
+      <p class="dialog-note" id="android-status" role="status"></p>
+      <p class="dialog-note">С версии 22 привязанные телефоны проверяют обновления при открытии приложения. Установку подтверждает владелец телефона.</p>
+      <div class="dialog-actions" style="flex-wrap:wrap">
+        <button id="android-enable" type="button" class="secondary-button" disabled>Включить выдачу</button>
+        <button id="android-qr" type="button" class="primary-button" disabled>Получить QR-код</button>
+      </div>
+      <div id="android-link" hidden>
+        <img id="android-image" alt="QR-код обновления" style="display:block;width:min(280px,100%);margin:12px auto"/>
+        <p class="dialog-note">Для старой версии отсканируйте код камерой телефона. Ссылка действует 15 минут. Передавайте её только получателю обновления.</p>
+        <div class="dialog-actions"><button class="secondary-button" id="android-copy" type="button">Скопировать ссылку</button>
+        <a class="primary-button" id="android-file" download>Скачать APK</a></div>
+      </div>
+    </dialog>
     <dialog id="send-user-dialog" class="dialog">
       <form id="send-user-form">
         <div class="dialog-top"><div><div class="eyebrow">НЕОСЬ · VPN</div><h2>Отправить на iPhone</h2></div><button class="close-button" type="button" aria-label="Закрыть" data-close-send>×</button></div>
@@ -304,6 +320,6 @@
 <h2 id="person-title"></h2><strong></strong>
 <p role="status"></p><div class="dialog-actions"><button type="button" class="secondary-button person-back" autofocus>Отмена</button><button type="button" class="secondary-button person-ok"></button></div>
 </dialog>
-    <script src="./app.js?v=air19a" defer></script>
+    <script src="./app.js?v=ota22" defer></script>
   </body>
 </html>

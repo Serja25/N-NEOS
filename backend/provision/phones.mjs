@@ -1,3 +1,4 @@
+import {installUpdates} from './android-updates.mjs';
 import {randomBytes, randomUUID, createHash, createCipheriv, createPublicKey, generateKeyPairSync, diffieHellman, hkdfSync} from 'node:crypto';
 
 // Seal AWG parameters for one pre-registered iPhone key. No client private key on the server.
@@ -29,7 +30,7 @@ function validEmail(value) {
       !part.startsWith('-') && !part.endsWith('-'));
 }
 
-export function installPhones(app, db, requireAdmin, allowOperation, parseOwner, locate = () => ({})) {
+export function installPhones(app, db, requireAdmin, allowOperation, parseOwner, locate = () => ({}), updateDir = null) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS phones (
       id TEXT PRIMARY KEY, label TEXT NOT NULL, owner_name TEXT NOT NULL, email TEXT NOT NULL,
@@ -214,6 +215,7 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
     req.phone=phone;
     next();
   }
+  const offered = updateDir ? installUpdates(app, updateDir, requireAdmin, auth, allowOperation) : () => ({});
   app.get('/api/v1/phones/profiles',auth,(req,res)=>{
     res.set('Cache-Control','no-store');
     const supportsAwg = req.get('X-Neos-Awg') === '1';
@@ -221,7 +223,7 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
       FROM phone_profiles p JOIN phone_keys k ON k.pub=p.pub JOIN wireguard_peers w ON w.id=p.peer
       JOIN servers s ON s.id=w.server_id WHERE k.phone=? AND w.status='active' AND (p.awg_box IS NULL OR ?=1) ORDER BY w.created_at DESC`).all(req.phone.id,Number(supportsAwg));
     db.prepare('UPDATE phones SET seen=? WHERE id=?').run(Date.now(),req.phone.id);
-    res.json({data:{label:req.phone.label, email:req.phone.email,
+    res.json({data:{androidUpdate:offered(),label:req.phone.label, email:req.phone.email,
       device:req.phone.id.slice(0,8).toUpperCase(), profiles, available:keys.all(req.phone.id).length}});
   });
   app.post('/api/v1/phones/received',auth,(req,res)=>{

@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createHash} from 'node:crypto';
+import express from 'express';
+import {installUpdates} from './provision/android-updates.mjs';
+
+test('Private Android distribution, version and QR access',async t=>{
+  const dir=fs.mkdtempSync('/tmp/neos-updates-');
+  const app=express();app.use(express.json());
+  const guard=token=>(req,res,next)=>req.get('authorization')===token?(req.admin={id:1},next()):res.sendStatus(401);
+  const offered=installUpdates(app,dir,guard('admin'),guard('phone'),()=>true);
+  const server=app.listen(0,'127.0.0.1');
+  t.after(()=>server.close());
+  await new Promise(resolve=>server.once('listening',resolve));
+  const url='http://127.0.0.1:'+server.address().port+'/api/';
+  const sha256=createHash('sha256').update('test').digest('hex');
+  fs.writeFileSync(dir+'/android-22.apk','test');
+  fs.writeFileSync(dir+'/android-release.json',JSON.stringify({sha256,size:4,version:'1.0.6',build:22}));
+  const change=async action=>(await fetch(url+'admin/android',{method:'POST',headers:{authorization:'admin','content-type':'application/json'},body:JSON.stringify({action,sha256})})).json();
+  const download=()=>fetch(url+'v1/phones/update/22',{headers:{authorization:'phone'}});
+  assert.equal((await fetch(url+'admin/android')).status,401);
+  assert.equal((await download()).status,404);
+  assert.equal((await change('enable')).data.enabled,true);
+  assert.equal(offered().build,22);
+  assert.equal((await fetch(url+'v1/phones/update/22')).status,401);
+  assert.equal(await (await download()).text(),'test');
+  const qr=(await change('qr')).data;
+  assert.ok(qr.qr.startsWith('data:image/png'));
+  const temp=url+qr.url.split('/api/')[1];
+  assert.equal(await (await fetch(temp)).text(),'test');
+  await change('disable');
+  assert.equal((await fetch(temp)).status,404);
+  assert.equal((await download()).status,404);
+});

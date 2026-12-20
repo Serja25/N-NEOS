@@ -851,7 +851,7 @@ function requireUser(req, res, next) {
   next();
 }
 
-const phones = installPhones(app, db, requireAdmin, allowOperation, parsePeerOwner, lookupCity);
+const phones = installPhones(app, db, requireAdmin, allowOperation, parsePeerOwner, lookupCity, dataDirectory);
 installSite({app,db,limit:allowOperation,keys:makeWireGuardClientKeys,address:peerAddress,
   managed:managedMobile,issue:(...args)=>issueMobile(...args),phones,owner:resolvePeerOwner,
   recount:recalculateUserDevices,activity:addActivity});
