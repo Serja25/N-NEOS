@@ -13,7 +13,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_wireguard_tunnel/flutter_wireguard_tunnel.dart';
-import 'package:neos/features/settings/data/live_activity_preference.dart';
 
 /// VPN connection status.
 enum VPNStatus { disconnected, connecting, connected, failed }
@@ -287,6 +286,29 @@ class VPNService {
     final generation = ++_startGeneration;
     _starting = true;
     try {
+      final attempt = _startProfile(generation);
+      if (!Platform.isIOS) return await attempt;
+      return await attempt.timeout(const Duration(seconds: 45));
+    } on TimeoutException {
+      if (generation != _startGeneration) return false;
+      ++_startGeneration;
+      try {
+        await _stopTunnel();
+      } catch (_) {
+        // Reconcile the actual system state below.
+      }
+      if (generation + 1 != _startGeneration) return false;
+      const message = "iOS не ответила за 45 секунд. Проверьте разрешение VPN и повторите.";
+      _publish(VPNStatus.failed, error: message);
+      throw PlatformException(code: "vpn_start_timeout", message: message);
+    } finally {
+      _starting = false;
+      unawaited(_refreshStatus());
+    }
+  }
+
+  static Future<bool> _startProfile(int generation) async {
+    try {
       final profile = await _storage.read(key: _profileKey);
       if (generation != _startGeneration) return false;
       if (profile == null || profile.trim().isEmpty) {
@@ -343,24 +365,11 @@ class VPNService {
       final message = _userFacingError(error);
       _publish(VPNStatus.failed, error: message);
       throw PlatformException(code: 'vpn_start_failed', message: message);
-    } finally {
-      _starting = false;
-      // The next poll reconciles any native status that arrived during start.
-      unawaited(_refreshStatus());
     }
   }
 
-  static Future<void> _stopTunnel() async {
-    if (!Platform.isIOS) return _tunnel.stop();
-    var stopped = false;
-    await LiveActivityPreference.beginManualDisconnect();
-    try {
-      await _tunnel.stop();
-      stopped = true;
-    } finally {
-      await LiveActivityPreference.finishManualDisconnect(stopped);
-    }
-  }
+  static Future<void> _stopTunnel() =>
+      _tunnel.stop().timeout(const Duration(seconds: 10));
 
   static Future<bool> disconnect() async {
     _startGeneration++;
@@ -428,13 +437,7 @@ class VPNService {
       if (tunnelState == null) return;
       final stateName = tunnelState.toLowerCase();
       if (stateName == 'up' || stateName == 'connected') {
-        final protocol = await _readActiveProtocol().timeout(
-          _statusTimeout,
-          onTimeout: () => null,
-        );
-        if (!_starting && revision == _statusRevision) {
-          _publish(VPNStatus.connected, activeProtocol: protocol);
-        }
+        _publish(VPNStatus.connected, activeProtocol: Platform.isAndroid ? 'wg' : null);
       } else if (stateName == 'connecting' || stateName == 'reasserting') {
         _publish(VPNStatus.connecting);
       } else {
@@ -446,21 +449,6 @@ class VPNService {
       // A failed status read is not proof the tunnel disconnected.
     } finally {
       _refreshingStatus = false;
-    }
-  }
-
-  static Future<String?> _readActiveProtocol() async {
-    // The Android engine used in this build only implements WireGuard.
-    if (Platform.isAndroid) return 'wg';
-    if (!Platform.isIOS) return null;
-    try {
-      final result = await const MethodChannel('flutter_wireguard_tunnel')
-          .invokeMethod<String>('neosActiveProtocol')
-          .timeout(const Duration(seconds: 1));
-      return result == 'wg' || result == 'awg' ? result : null;
-    } catch (_) {
-      // Older extensions may not support the query. Never guess.
-      return null;
     }
   }
 

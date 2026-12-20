@@ -9,43 +9,11 @@ import Security
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    let didLaunch = super.application(application, didFinishLaunchingWithOptions: launchOptions)
-    if #available(iOS 16.2, *) {
-      Task { @MainActor in NeosLiveActivityController.shared.start() }
-    }
-    return didLaunch
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    if #available(iOS 16.2, *),
-       let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NeosLiveActivity") {
-      FlutterMethodChannel(name: "neos/live_activity", binaryMessenger: registrar.messenger())
-        .setMethodCallHandler { call, result in
-          Task { @MainActor in
-            let controller = NeosLiveActivityController.shared
-            switch call.method {
-            case "getEnabled":
-              result(controller.isEnabled)
-            case "setEnabled":
-              guard let enabled = call.arguments as? Bool else {
-                result(FlutterError(code: "invalid_argument", message: nil, details: nil))
-                return
-              }
-              controller.setEnabled(enabled)
-              result(controller.isEnabled)
-            case "beginManualDisconnect":
-              controller.beginManualDisconnect()
-              result(true)
-            case "finishManualDisconnect":
-              controller.finishManualDisconnect(stopped: call.arguments as? Bool ?? false)
-              result(true)
-            default:
-              result(FlutterMethodNotImplemented)
-            }
-          }
-        }
-    }
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NeosReset") else { return }
     FlutterMethodChannel(name: "neos/reset", binaryMessenger: registrar.messenger())
       .setMethodCallHandler { call, result in

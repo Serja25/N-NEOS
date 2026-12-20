@@ -19,11 +19,6 @@
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
-		B00100000000000000000001 /* NeosLiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00300000000000000000002 /* NeosLiveActivityController.swift */; };
-		B00100000000000000000002 /* NeosActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00300000000000000000003 /* NeosActivityAttributes.swift */; };
-		B00100000000000000000003 /* NeosActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00300000000000000000003 /* NeosActivityAttributes.swift */; };
-		B00100000000000000000004 /* NeosActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00300000000000000000004 /* NeosActivityWidget.swift */; };
-		B00100000000000000000005 /* NeosActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = B00300000000000000000001 /* NeosActivity.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -40,13 +35,6 @@
 			proxyType = 1;
 			remoteGlobalIDString = A00400000000000000000006;
 			remoteInfo = WireGuardTunnel;
-		};
-		B00400000000000000000001 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = B00400000000000000000003;
-			remoteInfo = NeosActivity;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -68,7 +56,6 @@
 			dstSubfolderSpec = 13;
 			files = (
 				A00100000000000000000003 /* WireGuardTunnel.appex in Embed App Extensions */,
-				B00100000000000000000005 /* NeosActivity.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -96,11 +83,6 @@
 		97C146FD1CF9000F007C117D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		B00300000000000000000001 /* NeosActivity.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = NeosActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		B00300000000000000000002 /* NeosLiveActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeosLiveActivityController.swift; sourceTree = "<group>"; };
-		B00300000000000000000003 /* NeosActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeosActivityAttributes.swift; sourceTree = "<group>"; };
-		B00300000000000000000004 /* NeosActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeosActivityWidget.swift; sourceTree = "<group>"; };
-		B00300000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -149,7 +131,6 @@
 				9740EEB11CF90186004384FC /* Flutter */,
 				97C146F01CF9000F007C117D /* Runner */,
 				A00200000000000000000001 /* WireGuardTunnel */,
-				B00200000000000000000001 /* NeosActivity */,
 				97C146EF1CF9000F007C117D /* Products */,
 				331C8082294A63A400263BE5 /* RunnerTests */,
 			);
@@ -160,7 +141,6 @@
 			children = (
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				A00300000000000000000001 /* WireGuardTunnel.appex */,
-				B00300000000000000000001 /* NeosActivity.appex */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
 			);
 			name = Products;
@@ -186,20 +166,9 @@
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
-				B00300000000000000000002 /* NeosLiveActivityController.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
-			sourceTree = "<group>";
-		};
-		B00200000000000000000001 /* NeosActivity */ = {
-			isa = PBXGroup;
-			children = (
-				B00300000000000000000003 /* NeosActivityAttributes.swift */,
-				B00300000000000000000004 /* NeosActivityWidget.swift */,
-				B00300000000000000000005 /* Info.plist */,
-			);
-			path = NeosActivity;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -238,7 +207,6 @@
 			);
 			dependencies = (
 				A00400000000000000000007 /* PBXTargetDependency */,
-				B00400000000000000000004 /* PBXTargetDependency */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -266,19 +234,6 @@
 			);
 			productName = WireGuardTunnel;
 			productReference = A00300000000000000000001 /* WireGuardTunnel.appex */;
-			productType = "com.apple.product-type.app-extension";
-		};
-		B00400000000000000000003 /* NeosActivity */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = B00600000000000000000001 /* Build configuration list for PBXNativeTarget "NeosActivity" */;
-			buildPhases = (
-				B00400000000000000000002 /* Sources */,
-			);
-			buildRules = ();
-			dependencies = ();
-			name = NeosActivity;
-			productName = NeosActivity;
-			productReference = B00300000000000000000001 /* NeosActivity.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -323,7 +278,6 @@
 			targets = (
 				97C146ED1CF9000F007C117D /* Runner */,
 				A00400000000000000000006 /* WireGuardTunnel */,
-				B00400000000000000000003 /* NeosActivity */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
 			);
 		};
@@ -407,8 +361,6 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
-				B00100000000000000000001 /* NeosLiveActivityController.swift in Sources */,
-				B00100000000000000000002 /* NeosActivityAttributes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -417,15 +369,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				A00100000000000000000001 /* PacketTunnelProvider.swift in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		B00400000000000000000002 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				B00100000000000000000003 /* NeosActivityAttributes.swift in Sources */,
-				B00100000000000000000004 /* NeosActivityWidget.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -441,11 +384,6 @@
 			isa = PBXTargetDependency;
 			target = A00400000000000000000006 /* WireGuardTunnel */;
 			targetProxy = A00400000000000000000001 /* PBXContainerItemProxy */;
-		};
-		B00400000000000000000004 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = B00400000000000000000003 /* NeosActivity */;
-			targetProxy = B00400000000000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -829,78 +767,6 @@
 			};
 			name = Profile;
 		};
-		B00500000000000000000001 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = NeosActivity/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = ru.neos.vpn.NeosActivity;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SKIP_INSTALL = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		B00500000000000000000002 /* Release */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = NeosActivity/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = ru.neos.vpn.NeosActivity;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SKIP_INSTALL = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
-		B00500000000000000000003 /* Profile */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = NeosActivity/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = ru.neos.vpn.NeosActivity;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SKIP_INSTALL = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Profile;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -940,16 +806,6 @@
 				A00500000000000000000001 /* Debug */,
 				A00500000000000000000002 /* Release */,
 				A00500000000000000000003 /* Profile */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		B00600000000000000000001 /* Build configuration list for PBXNativeTarget "NeosActivity" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				B00500000000000000000001 /* Debug */,
-				B00500000000000000000002 /* Release */,
-				B00500000000000000000003 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

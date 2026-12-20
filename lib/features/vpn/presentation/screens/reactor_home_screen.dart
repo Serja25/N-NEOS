@@ -124,8 +124,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   late final AnimationController _connectionWaveController;
 
   bool _showConnectionConfirmed = false;
-  bool _homeMotionPaused = false;
-  bool get _useStaticIosStart =>
+  bool get _isIos =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   Timer? _confirmationTimer;
 
@@ -158,7 +157,6 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       duration: const Duration(milliseconds: 1500),
       vsync: this,
     );
-    _updateHomeMotion(context.read<VPNBloc>().state.isConnecting);
   }
 
   @override
@@ -183,7 +181,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       if (state.selectedServer == null) {
         _settings();
       } else {
-        if (_useStaticIosStart) {
+        if (_isIos) {
           _lastConnectTapMs = DateTime.now().millisecondsSinceEpoch;
         }
         _triggerConnectionAnimation();
@@ -329,32 +327,8 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   }
 
   void _triggerConnectionAnimation() {
-    if (_useStaticIosStart) {
-      // The diagnostic keeps iOS taps and VPN state live, without drawing a
-      // start wave in the same frame as the native tunnel transition.
-      _updateHomeMotion(true);
-    } else {
-      _connectionWaveController.forward(from: 0);
-    }
+    _connectionWaveController.forward(from: 0);
     _showConnectionConfirmed = false;
-  }
-
-  void _updateHomeMotion(bool connecting) {
-    final pause = _useStaticIosStart && connecting;
-    if (pause == _homeMotionPaused) return;
-    _homeMotionPaused = pause;
-    if (pause) {
-      _reactorController.stop(canceled: false);
-      _pulseController.stop(canceled: false);
-      _particleController.stop(canceled: false);
-      _scanlineController.stop(canceled: false);
-      _connectionWaveController.reset();
-    } else {
-      _reactorController.repeat();
-      _pulseController.repeat(reverse: true);
-      _particleController.repeat();
-      _scanlineController.repeat();
-    }
   }
 
   void _showConnectionSuccess() {
@@ -374,7 +348,6 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       builder: (_, rev, child) => BlocListener<VPNBloc, VPNState>(
         listenWhen: (old, next) => old.status != next.status,
         listener: (context, state) {
-          _updateHomeMotion(state.isConnecting);
           if (!state.isConnected) {
             _onlineIsland.value = false;
           }
@@ -385,7 +358,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         child: Scaffold(
           backgroundColor: neos.voidBlack,
           body: _VpnStartMotionScope(
-            iosDiagnostic: _useStaticIosStart,
+            showCancel: _isIos,
             child: Stack(
               children: [
                 // Фон: сканирующие линии + частицы + цифровой шум
@@ -1307,25 +1280,24 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   List<VPNServer> get _currentServers => context.read<VPNBloc>().state.servers;
 }
 
-/// Child animations stay mounted during the diagnostic, so neither navigation
-/// nor hit testing is changed by pausing their tickers.
+/// Keep the portal animated while the system prepares the tunnel.
 class _VpnStartMotionScope extends StatelessWidget {
   const _VpnStartMotionScope({
-    required this.iosDiagnostic,
+    required this.showCancel,
     required this.child,
   });
 
-  final bool iosDiagnostic;
+  final bool showCancel;
   final Widget child;
 
   @override
   Widget build(BuildContext context) => BlocSelector<VPNBloc, VPNState, bool>(
-    selector: (state) => iosDiagnostic && state.isConnecting,
-    builder: (context, paused) => Stack(
+    selector: (state) => showCancel && state.isConnecting,
+    builder: (context, connecting) => Stack(
       fit: StackFit.expand,
       children: [
-        TickerMode(enabled: !paused, child: child),
-        if (paused)
+        child,
+        if (connecting)
           SafeArea(
             child: Align(
               alignment: const Alignment(0, 0.55),
