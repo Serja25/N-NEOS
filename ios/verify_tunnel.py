@@ -78,6 +78,11 @@ def verify(read, present):
             "wrong Live Activity extension type")
     require(present(widget_root + widget["CFBundleExecutable"]), "Live Activity executable missing")
     ext = plistlib.loads(read(root + "Info.plist"))
+    for component in (widget, ext):
+        for field in ("CFBundleVersion", "CFBundleShortVersionString"):
+            require(component[field] == app[field], f"{field} differs from Runner")
+    require(app["CFBundleIdentifier"] and not app["CFBundleIdentifier"].startswith("com.example."),
+            "Runner requires a non-placeholder bundle identifier")
     require(ext["CFBundleIdentifier"] == app["CFBundleIdentifier"] + ".WireGuardTunnel",
             "bundle identifiers do not match")
     attrs = ext["NSExtension"]

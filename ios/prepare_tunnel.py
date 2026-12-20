@@ -210,6 +210,13 @@ def patch_host(text):
                         '    case "neosActiveProtocol":\n      withStatusManager(result) { manager in')
     text = text.replace('    case "state":\n      loadManager { manager, _ in',
                         '    case "state":\n      withStatusManager(result) { manager in')
+    # Keep transitional states visible to Flutter during system reconnects.
+    text = text.replace('        result(manager?.connection.status == .connected ? "up" : "down")', '''        guard let connection = manager?.connection else { result("down"); return }
+        switch connection.status {
+        case .connected: result("up")
+        case .connecting, .reasserting: result("connecting")
+        default: result("down")
+        }''')
     # Observe the same connection before asking iOS to start it.
     start_begin = "          do {\n            let begin = DispatchTime.now()"
     start_end = """          } catch {
@@ -356,6 +363,7 @@ def check_sources(host, provider):
         'options["neosAwg"]', "manager.isEnabled = false", "manager.isOnDemandEnabled = false",
         "neosResumeID", "let token = requestID", "guard self.requestID == token, manager.isEnabled",
         'case "neosActiveProtocol":', "sendProviderMessage(",
+        'case .connecting, .reasserting: result("connecting")',
         "proto.disconnectOnSleep = false", 'case "down":', "self.stop(manager.connection)",
         "connection.stopVPNTunnel()", "connection.startVPNTunnel(options: options)",
     )) or not all(value in provider for value in (

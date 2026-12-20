@@ -146,7 +146,6 @@ class VPNService {
     if (!Platform.isIOS && !Platform.isAndroid) return false;
 
     try {
-      await _tunnel.state();
       _isInitialized = true;
       _statusTimer ??= Timer.periodic(
         const Duration(seconds: 2),
@@ -311,7 +310,7 @@ class VPNService {
         final started = await const MethodChannel('flutter_wireguard_tunnel')
             .invokeMethod<bool>('up', args);
         if (generation != _startGeneration) return false;
-        if (started == false) {
+        if (started != true) {
           throw PlatformException(code: 'vpn_start_failed');
         }
         return true;
@@ -321,17 +320,20 @@ class VPNService {
           ? (await _pairsMap())[await _pairId(wg)]
           : null;
       if (generation != _startGeneration) return false;
-      if (pair == null || pair['mode'] == 'wg') {
+      if (!Platform.isIOS) {
         await _tunnel.start(wg);
       } else {
-        final awg = AwgProfile.decode(pair['qr'], wg.endpoint.split(':').first);
+        final problem = wg.validate();
+        if (problem != null) throw WireGuardException('bad_config', problem);
         final args = wg.toMap()..removeWhere((_, v) => v == null);
-        args['neosAwg'] = awg;
-        args['neosMode'] = pair['mode'];
+        if (pair != null && pair['mode'] != 'wg') {
+          args['neosAwg'] = AwgProfile.decode(pair['qr'], wg.endpoint.split(':').first);
+          args['neosMode'] = pair['mode'];
+        }
         final started = await const MethodChannel('flutter_wireguard_tunnel')
             .invokeMethod<bool>('up', args);
         if (generation != _startGeneration) return false;
-        if (started == false) {
+        if (started != true) {
           throw PlatformException(code: 'vpn_start_failed');
         }
       }
@@ -417,9 +419,14 @@ class VPNService {
     _refreshingStatus = true;
     final revision = _statusRevision;
     try {
-      final tunnelState = await _tunnel.state().timeout(_statusTimeout);
+      final tunnelState = Platform.isIOS
+          ? await const MethodChannel('flutter_wireguard_tunnel')
+                .invokeMethod<String>('state')
+                .timeout(_statusTimeout)
+          : (await _tunnel.state().timeout(_statusTimeout)).name;
       if (_starting || revision != _statusRevision) return;
-      final stateName = tunnelState.toString().split('.').last.toLowerCase();
+      if (tunnelState == null) return;
+      final stateName = tunnelState.toLowerCase();
       if (stateName == 'up' || stateName == 'connected') {
         final protocol = await _readActiveProtocol().timeout(
           _statusTimeout,
