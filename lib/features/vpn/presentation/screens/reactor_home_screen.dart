@@ -1321,6 +1321,25 @@ class _VpnStartMotionScope extends StatelessWidget {
   @override
   Widget build(BuildContext context) => BlocSelector<VPNBloc, VPNState, bool>(
     selector: (state) => iosDiagnostic && state.isConnecting,
-    builder: (_, paused) => TickerMode(enabled: !paused, child: child),
+    builder: (context, paused) => Stack(
+      fit: StackFit.expand,
+      children: [
+        TickerMode(enabled: !paused, child: child),
+        if (paused)
+          SafeArea(
+            child: Align(
+              alignment: const Alignment(0, 0.55),
+              child: FilledButton.icon(
+                onPressed: () => context.read<VPNBloc>().add(VPNDisconnect()),
+                icon: const SizedBox.square(
+                  dimension: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                ),
+                label: Text(tr('Отменить подключение', 'Cancel connection')),
+              ),
+            ),
+          ),
+      ],
+    ),
   );
 }

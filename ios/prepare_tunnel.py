@@ -90,9 +90,21 @@ def patch_host(text):
     text = text.replace("            if reached {", """            guard self.requestID == token else { result(false); return }
             if reached {""")
     text = remove_region(text, "  private func down(", "  private func stop(")
-    text = text.replace("  private func stop(", """  private func down(_ result: @escaping FlutterResult) {
+    text = text.replace("  private func stop(", """  private let startQueue = DispatchQueue(label: "neos.vpn.start", qos: .userInitiated)
+
+  private func down(_ result: @escaping FlutterResult) {
     requestID += 1
     let token = requestID
+    // Order cancellation after a start already queued for this profile.
+    startQueue.async {
+      DispatchQueue.main.async {
+        guard self.requestID == token else { result(true); return }
+        self.finishDown(token, result)
+      }
+    }
+  }
+
+  private func finishDown(_ token: Int, _ result: @escaping FlutterResult) {
     loadManager { [weak self] manager, error in
       if let error = error { result(FlutterError(code: "load", message: error.localizedDescription, details: nil)); return }
       guard let self = self, let manager = manager, self.requestID == token else {
@@ -134,9 +146,13 @@ def patch_host(text):
     startTiming = ["received": Int(Date().timeIntervalSince1970 * 1000)]
     let token = requestID""", 1)
     text = text.replace("            try manager.connection.startVPNTunnel(options: options)", """            let begin = DispatchTime.now().uptimeNanoseconds
-            self.startTiming["before"] = Int((begin - nativeUp) / 1_000_000)
             defer {
-              self.startTiming["call"] = Int((DispatchTime.now().uptimeNanoseconds - begin) / 1_000_000)
+              let elapsed = DispatchTime.now().uptimeNanoseconds - begin
+              DispatchQueue.main.async {
+                guard self.requestID == token else { return }
+                self.startTiming["before"] = Int((begin - nativeUp) / 1_000_000)
+                self.startTiming["call"] = Int(elapsed / 1_000_000)
+              }
             }
             try manager.connection.startVPNTunnel(options: options)""")
     # Polling should not create fresh NEVPNConnection objects every two seconds.
@@ -168,9 +184,9 @@ def patch_host(text):
     // loadManager completion also run on main.
     if readConfigObserver == nil {
       readConfigObserver = NotificationCenter.default.addObserver(
-        forName: .NEVPNConfigurationChange, object: nil, queue: .main
+        forName: .NEVPNConfigurationChange, object: nil, queue: nil
       ) { [weak self] _ in
-        self?.invalidateStatusManager()
+        DispatchQueue.main.async { [weak self] in self?.invalidateStatusManager() }
       }
     }
     if readManagerLoaded {
@@ -238,7 +254,7 @@ def patch_host(text):
               result(issue)""", 1)
     text = text.replace("  private func stop(", """  private func observeStart(
     _ connection: NEVPNConnection,
-    start: () throws -> Void,
+    start: @escaping () throws -> Void,
     done: @escaping (FlutterError?) -> Void
   ) {
     var observer: NSObjectProtocol?
@@ -272,17 +288,9 @@ def patch_host(text):
       }
     }
     observer = NotificationCenter.default.addObserver(
-      forName: .NEVPNStatusDidChange, object: connection, queue: .main
+      forName: .NEVPNStatusDidChange, object: connection, queue: nil
     ) { _ in
-      let status = connection.status
-      // Retain the observed edge; do not complete inside a synchronous start.
-      DispatchQueue.main.async { inspect(status) }
-    }
-    do {
-      try start()
-    } catch {
-      finish(FlutterError(code: "vpn_start_rejected", message: "iOS rejected the VPN start request (code \\((error as NSError).code)).", details: nil))
-      return
+      DispatchQueue.main.async { inspect(connection.status) }
     }
     let deadline = DispatchWorkItem {
       if connection.status == .connected || connection.status == .invalid {
@@ -293,11 +301,24 @@ def patch_host(text):
     }
     timer = deadline
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.startTimeout, execute: deadline)
-    // Let any status notification captured during start run before the snapshot.
-    DispatchQueue.main.async { inspect(connection.status) }
+    // startVPNTunnel performs synchronous IPC. Keep Flutter's platform
+    // thread available for rendering and cancellation during the call.
+    startQueue.async {
+      do {
+        try start()
+        DispatchQueue.main.async { inspect(connection.status) }
+      } catch {
+        let code = (error as NSError).code
+        DispatchQueue.main.async {
+          finish(FlutterError(code: "vpn_start_rejected", message: "iOS rejected the VPN start request (code \\(code)).", details: nil))
+        }
+      }
+    }
   }
 
   private func stop(""", 1)
+    text = text.replace("object: connection, queue: .main\n    ) { _ in check() }",
+                        "object: connection, queue: nil\n    ) { _ in DispatchQueue.main.async { check() } }")
     return text.replace("    proto.serverAddress = name",
                         '    proto.serverAddress = name\n    proto.disconnectOnSleep = false\n    proto.providerConfiguration = ["neosResumeID": UUID().uuidString]')
 

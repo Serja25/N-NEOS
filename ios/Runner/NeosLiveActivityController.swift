@@ -48,13 +48,25 @@ final class NeosLiveActivityController {
 
   func start() {
     guard observers.isEmpty else { return }
-    let names = [Notification.Name.NEVPNStatusDidChange, .NEVPNConfigurationChange,
+    let names = [Notification.Name.NEVPNConfigurationChange,
                  UIApplication.didBecomeActiveNotification, UIScene.didActivateNotification]
     observers = names.map { name in
-      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
         Task { @MainActor in self?.refresh() }
       }
     }
+    // A status notification can arrive while NetworkExtension holds its
+    // internal locks. Return immediately and use our retained connections.
+    observers.append(NotificationCenter.default.addObserver(
+      forName: .NEVPNStatusDidChange, object: nil, queue: nil
+    ) { [weak self] notification in
+      guard let connection = notification.object as? NEVPNConnection else { return }
+      Task { @MainActor in
+        guard let self, self.isEnabled,
+              self.managers.contains(where: { $0.connection === connection }) else { return }
+        self.publishCurrentStatus()
+      }
+    })
     refresh()
   }
 
@@ -90,17 +102,19 @@ final class NeosLiveActivityController {
           ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier ==
             bundleID + ".WireGuardTunnel"
         }
-        let statuses = self.managers.map { $0.connection.status }
-        let status: NeosActivityTunnelStatus
-        if statuses.contains(.connected) {
-          status = .connected
-        } else if statuses.contains(.connecting) || statuses.contains(.reasserting) {
-          status = .connecting
-        } else {
-          status = .lost
-        }
-        self.submit(status: status)
+        self.publishCurrentStatus()
       }
+    }
+  }
+
+  private func publishCurrentStatus() {
+    let statuses = managers.map { $0.connection.status }
+    if statuses.contains(.connected) {
+      submit(status: .connected)
+    } else if statuses.contains(.connecting) || statuses.contains(.reasserting) {
+      submit(status: .connecting)
+    } else {
+      submit(status: .lost)
     }
   }
 

@@ -1,6 +1,13 @@
 workflows:
   neos-ipa:
     name: NEOS iOS IPA (unsigned)
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: 'build/neos-iphone-18'
+          include: true
+          source: true
     instance_type: mac_mini_m2
     max_build_duration: 45
     environment:
@@ -41,8 +48,8 @@ workflows:
             cd build/ios/iphoneos
             mkdir -p Payload
             cp -R Runner.app Payload/
-            zip -q -r -9 NEOS-iPhone-Build-17-unsigned.ipa Payload
+            zip -q -r -9 NEOS-iPhone-Build-18-unsigned.ipa Payload
           )
-          python3 ios/verify_tunnel.py build/ios/iphoneos/NEOS-iPhone-Build-17-unsigned.ipa
+          python3 ios/verify_tunnel.py build/ios/iphoneos/NEOS-iPhone-Build-18-unsigned.ipa
     artifacts:
-      - build/ios/iphoneos/NEOS-iPhone-Build-17-unsigned.ipa
+      - build/ios/iphoneos/NEOS-iPhone-Build-18-unsigned.ipa
