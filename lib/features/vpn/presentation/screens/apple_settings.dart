@@ -106,7 +106,8 @@ class AppleSettings extends StatelessWidget {
               color: 0xff30b661,
               onTap: onScan,
             ),
-            if (defaultTargetPlatform == TargetPlatform.iOS)
+            if (defaultTargetPlatform == TargetPlatform.iOS ||
+                defaultTargetPlatform == TargetPlatform.android)
               _Row(
                 label: protocol,
                 symbol: Icons.swap_vert_rounded,

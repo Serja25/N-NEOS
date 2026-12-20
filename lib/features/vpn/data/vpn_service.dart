@@ -439,8 +439,7 @@ class VPNService {
       if (profile.startsWith(AwgProfile.prefix)) {
         final args = await standaloneArguments(profile);
         if (generation != _startGeneration) return false;
-        final started = await const MethodChannel('flutter_wireguard_tunnel')
-            .invokeMethod<bool>('up', args);
+        final started = await _startNative(args);
         if (generation != _startGeneration) return false;
         if (started != true) {
           throw PlatformException(code: 'vpn_start_failed');
@@ -448,11 +447,11 @@ class VPNService {
         return true;
       }
       final wg = WireGuardConfig.parse(profile);
-      final pair = Platform.isIOS
+      final pair = Platform.isIOS || Platform.isAndroid
           ? (await _pairsMap())[await _pairId(wg)]
           : null;
       if (generation != _startGeneration) return false;
-      if (!Platform.isIOS) {
+      if (!Platform.isIOS && (pair == null || pair['mode'] == 'wg')) {
         await _tunnel.start(wg);
       } else {
         final problem = wg.validate();
@@ -465,8 +464,7 @@ class VPNService {
           );
           args['neosMode'] = pair['mode'];
         }
-        final started = await const MethodChannel('flutter_wireguard_tunnel')
-            .invokeMethod<bool>('up', args);
+        final started = await _startNative(args);
         if (generation != _startGeneration) return false;
         if (started != true) {
           throw PlatformException(code: 'vpn_start_failed');
@@ -481,8 +479,30 @@ class VPNService {
     }
   }
 
-  static Future<void> _stopTunnel() =>
-      _tunnel.stop().timeout(const Duration(seconds: 10));
+  static const _androidAwg = MethodChannel('neos/awg');
+
+  static Future<bool?> _startNative(Map<String, dynamic> args) {
+    final channel = Platform.isAndroid && args['neosAwg'] != null
+        ? _androidAwg
+        : const MethodChannel('flutter_wireguard_tunnel');
+    return channel.invokeMethod<bool>('up', args);
+  }
+
+  static Future<String> _androidState() async {
+    final state = await _androidAwg
+        .invokeMethod<String>('state')
+        .timeout(_statusTimeout);
+    if (state != null && state != 'down') return state;
+    final wg = (await _tunnel.state().timeout(_statusTimeout)).name;
+    return wg == 'up' || wg == 'connected' ? 'up:wg' : wg;
+  }
+
+  static Future<void> _stopTunnel() async {
+    if (Platform.isAndroid) {
+      await _androidAwg.invokeMethod<bool>('down').timeout(_statusTimeout);
+    }
+    await _tunnel.stop().timeout(const Duration(seconds: 10));
+  }
 
   static Future<bool> disconnect() async {
     _startGeneration++;
@@ -545,7 +565,7 @@ class VPNService {
           ? await const MethodChannel('flutter_wireguard_tunnel')
                 .invokeMethod<String>('neosState')
                 .timeout(_statusTimeout)
-          : (await _tunnel.state().timeout(_statusTimeout)).name;
+          : await _androidState();
       if (_starting || revision != _statusRevision) return;
       if (tunnelState == null) return;
       final parts = tunnelState.toLowerCase().split(':');
@@ -553,11 +573,7 @@ class VPNService {
       if (stateName == 'up' || stateName == 'connected') {
         _publish(
           VPNStatus.connected,
-          activeProtocol: Platform.isAndroid
-              ? 'wg'
-              : parts.length == 2
-              ? parts.last
-              : null,
+          activeProtocol: parts.length == 2 ? parts.last : null,
         );
       } else if (stateName == 'connecting' || stateName == 'reasserting') {
         _publish(VPNStatus.connecting);

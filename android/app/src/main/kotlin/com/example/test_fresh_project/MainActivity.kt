@@ -1,5 +1,19 @@
 package com.example.test_fresh_project
 
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    override fun configureFlutterEngine(engine: FlutterEngine) {
+        super.configureFlutterEngine(engine)
+        MethodChannel(engine.dartExecutor.binaryMessenger,"neos/awg").setMethodCallHandler { call,result ->
+            when(call.method) {
+                "up" -> NeosVpnService.start(applicationContext, call.arguments as Map<*, *>, result)
+                "down" -> { NeosVpnService.stop(); result.success(true) }
+                "state" -> result.success(NeosVpnService.state)
+                else -> result.notImplemented()
+            }
+        }
+    }
+}

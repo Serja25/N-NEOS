@@ -124,8 +124,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   late final AnimationController _connectionWaveController;
 
   bool _showConnectionConfirmed = false;
-  bool get _isIos =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  bool get _isIos => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   Timer? _confirmationTimer;
 
   @override
@@ -215,13 +214,14 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     try {
       final profile = scanned.profile;
       if (scanned.awg) {
-        if (defaultTargetPlatform != TargetPlatform.iOS) {
+        if (defaultTargetPlatform != TargetPlatform.iOS &&
+            defaultTargetPlatform != TargetPlatform.android) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
                 tr(
-                  'QR распознан: AWG. Подключение AWG доступно на iOS.',
-                  'AWG QR recognized. AWG connections are supported on iOS.',
+                  'QR распознан: AWG. Подключение AWG доступно на iOS и Android.',
+                  'AWG QR recognized. AWG connections are supported on iOS and Android.',
                 ),
               ),
             ),
@@ -1282,10 +1282,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
 /// Keep the portal animated while the system prepares the tunnel.
 class _VpnStartMotionScope extends StatelessWidget {
-  const _VpnStartMotionScope({
-    required this.showCancel,
-    required this.child,
-  });
+  const _VpnStartMotionScope({required this.showCancel, required this.child});
 
   final bool showCancel;
   final Widget child;
@@ -1305,7 +1302,10 @@ class _VpnStartMotionScope extends StatelessWidget {
                 onPressed: () => context.read<VPNBloc>().add(VPNDisconnect()),
                 icon: const SizedBox.square(
                   dimension: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
                 ),
                 label: Text(tr('Отменить подключение', 'Cancel connection')),
               ),
