@@ -62,6 +62,11 @@ test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   const sent=(await air(a)).find(p=>p.id==='aw');
   assert.equal(sent.endpoint,'192.0.2.1:5858');
   assert(sent.awg_box && !JSON.stringify(sent).includes(settings.psk_key));
+  await request('v1/phones/received',b.token,{ids:['aw']});
+  assert.equal(api.status('aw').received,null);
+  await request('v1/phones/received',a.token,{ids:['aw']});
+  assert(api.status('aw').received>0);
+  assert.equal((await list(a)).profiles.some(p=>p.id==='aw'),false);
   await ack(b);
   assert.equal(api.status('p').received,null);
   await ack(a);

@@ -1616,9 +1616,11 @@ app.get('/api/admin/users', requireAdmin, async (req, res) => {
   if (req.query.include !== 'unassigned') return res.json({data: users});
   const profiles = db.prepare(`SELECT w.id,w.user_id,w.name,w.server_id,s.name AS server_name,
       w.protocol,w.device_type,w.source,w.address,w.status,w.created_at,w.last_handshake_at,
+      p.received AS phone_received, p.peer IS NOT NULL AS phone_assigned,
       c.peer IS NOT NULL AND c.scanned_at IS NULL AS can_claim
     FROM wireguard_peers w LEFT JOIN servers s ON s.id=w.server_id
     LEFT JOIN phone_qr_claims c ON c.peer=w.id
+    LEFT JOIN phone_profiles p ON p.peer=w.id
     ORDER BY w.created_at DESC`).all();
   const owners = new Map(users.map(user => [user.id,user]));
   const unassigned = [];

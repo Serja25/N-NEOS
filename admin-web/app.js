@@ -254,7 +254,7 @@ function userDetails(user) {
   const origin = {qr:'QR', email:'по почте', code:'по коду'};
   const devices = phones.map(phone => `<span>${escapeHtml(phoneLabel(phone))} · ${origin[phone.origin] || 'НЕОСЬ'}</span>`).join('');
   const send = liveMode && phones.length && user.state !== 'disabled'
-    ? `<button class="text-action send-phone" data-send-user="${escapeHtml(user.id)}" type="button">Отправить на iPhone</button>` : '';
+    ? `<button class="text-action send-phone" data-send-user="${escapeHtml(user.id)}" type="button">Отправить профиль на iPhone</button>` : '';
   const history = scans.map(scan => {
     const place = [scan.country, scan.city].filter(Boolean).join(', ') || 'Место не определено';
     return `<div class="qr-event"><strong>${escapeHtml(place)}</strong><span>${escapeHtml(localScanTime.format(scan.scanned_at))}</span><span>${escapeHtml(scan.client)} · ${escapeHtml(scan.device)}</span><span>Сервер · ${escapeHtml(scan.server_name)}</span><span>Профиль · ${escapeHtml(scan.profile)}</span></div>`;
@@ -267,11 +267,19 @@ function presenceLabel(peer) {
   const label=online?'● В сети':peer.connection_state==='unknown'?'Нет данных':peer.connection_state==='never'?'Ещё не подключался':'Не в сети';
   return peer.status==='active' ? `<span class="vpn-user-state ${online?'recent':'quiet'}">${label}</span>` : '';
 }
+function deliveryLabel(peer) {
+  if (peer.source !== 'iphone' || peer.status !== 'active' || !peer.phone_assigned) return '';
+  const time = peer.phone_received;
+  const message = Number.isFinite(time) && time > 0
+    ? 'Получено на iPhone · ' + localScanTime.format(time)
+    : 'Ожидает получения · откройте «Профили» на iPhone';
+  return '<span class="delivery-status">' + escapeHtml(message) + '</span>';
+}
 function profileInfo(peer) {
   const kind = peer.device_type === 'router' ? 'Роутер' : peer.source === 'qr' ? 'QR' : peer.source === 'iphone' ? 'iPhone' : 'Профиль';
   const protocol = peer.protocol === 'awg' ? 'AmneziaWG' : 'WireGuard';
   const status = peer.status === 'revoked' ? 'Отозван' : peer.status === 'pending' ? 'Создаётся' : 'Активен';
-  return `<div class="phone-list"><strong>${escapeHtml(peer.name)} · ${status}</strong><span>${kind} · ${protocol} · ${escapeHtml(peer.server_name || '—')}</span><span>${escapeHtml(peer.address || '—')}</span>${presenceLabel(peer)}</div>`;
+  return `<div class="phone-list"><strong>${escapeHtml(peer.name)} · ${status}</strong><span>${kind} · ${protocol} · ${escapeHtml(peer.server_name || '—')}</span><span>${escapeHtml(peer.address || '—')}</span>${deliveryLabel(peer)}${presenceLabel(peer)}</div>`;
 }
 
 function standalone(peer,ownerId=null){
@@ -506,7 +514,16 @@ document.querySelector('#users-table').addEventListener('click', event => {
   document.querySelector('#send-user-address').textContent = user.name + ' · ' + user.email;
   setChoices(sendForm.elements.phoneId, user.phones, 'Выберите iPhone', phoneLabel);
   setChoices(sendForm.elements.serverId, servers, 'Выберите сервер', item => item.name);
-  sendForm.elements.profile.value = ('НЕОСЬ · ' + user.name).slice(0,60);
+  let suggestedName = '';
+  const suggestName = () => {
+    const field = sendForm.elements.profile;
+    if (field.value && field.value !== suggestedName) return;
+    const prefix = sendForm.elements.deliveryType.value === 'awg-iphone' ? 'AWG' : 'WG';
+    suggestedName = ('НЕОСЬ · ' + prefix + ' · ' + user.name).slice(0,60);
+    field.value = suggestedName;
+  };
+  sendForm.elements.deliveryType.onchange = suggestName;
+  suggestName();
   sendForm.elements.serverId.onchange = () => issuePassword(sendForm, servers.find(s=>s.id===sendForm.elements.serverId.value));
   sendForm.elements.serverId.onchange();
   sendDialog.showModal();
@@ -536,7 +553,7 @@ sendForm.addEventListener('submit',async event => {
   try {
     await apiRequest(path,{method:'POST',body});
     sendDialog.close();
-    showToast('Профиль отправлен. Откройте НЕОСЬ на iPhone.');
+    showToast('Ожидает получения. На iPhone откройте НЕОСЬ → Профили и нажмите обновление.');
     loadLiveData().catch(() => {});
   } catch (error) {
     sendError.textContent = error.message || 'Не удалось отправить профиль.';
@@ -944,7 +961,7 @@ function updateDeviceTypeCopy() {
   subnetField.querySelector('input').disabled = !isRouter;
   if (air) {
     document.querySelector('#device-type-note').textContent = form.elements.deviceType.value === 'awg-iphone'
-      ? 'Отдельный профиль AmneziaWG 3.1. Обновите НЕОСЬ на iPhone и откройте «Профили». Сканировать QR не нужно.'
+      ? 'Отдельный профиль AmneziaWG 3.1. На iPhone откройте «Профили» и обновите список. Сканировать QR не нужно.'
       : 'Профиль WireGuard появится при открытии НЕОСЬ. Закрытый ключ остаётся на телефоне.';
     refreshPhones();
     return;
@@ -1008,7 +1025,7 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
   try {
     const result = await apiRequest(`/admin/servers/${encodeURIComponent(activeDeviceServer.id)}/peers`, { method: 'POST', body });
     if (result.peer.source === 'iphone') {
-      phoneMessage.textContent = 'Профиль отправлен. Откройте НЕОСЬ на iPhone.';
+      phoneMessage.textContent = 'Ожидает получения. Откройте «Профили» в НЕОСЬ и обновите список. Затем нажмите «Обновить» в панели.';
       form.elements.name.value = '';
       refreshDeviceList().catch(() => {});
       loadLiveData().catch(() => {});
