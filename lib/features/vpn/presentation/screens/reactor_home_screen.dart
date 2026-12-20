@@ -210,8 +210,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     if (!mounted ||
         scanned == null ||
         bloc.state.isConnected ||
-        bloc.state.isConnecting)
+        bloc.state.isConnecting) {
       return;
+    }
 
     try {
       final profile = scanned.profile;
@@ -265,8 +266,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         if (!mounted ||
             choice == null ||
             bloc.state.isConnected ||
-            bloc.state.isConnecting)
+            bloc.state.isConnecting) {
           return;
+        }
         if (choice == 'pair') {
           await VPNService.setProtocol('auto', qr: scanned.raw);
           if (!mounted) return;
@@ -288,8 +290,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         if (!mounted ||
             accepted != true ||
             bloc.state.isConnected ||
-            bloc.state.isConnecting)
+            bloc.state.isConnecting) {
           return;
+        }
       }
       final server = await VPNService.importProfile(profile);
       if (!mounted) return;

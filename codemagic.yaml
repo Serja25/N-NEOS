@@ -41,8 +41,8 @@ workflows:
             cd build/ios/iphoneos
             mkdir -p Payload
             cp -R Runner.app Payload/
-            zip -q -r -9 FlutterIpaExport.ipa Payload
+            zip -q -r -9 NEOS-iPhone-Build-17-unsigned.ipa Payload
           )
-          python3 ios/verify_tunnel.py build/ios/iphoneos/FlutterIpaExport.ipa
+          python3 ios/verify_tunnel.py build/ios/iphoneos/NEOS-iPhone-Build-17-unsigned.ipa
     artifacts:
-      - build/ios/iphoneos/FlutterIpaExport.ipa
+      - build/ios/iphoneos/NEOS-iPhone-Build-17-unsigned.ipa

@@ -11,7 +11,7 @@ on:
           - macos-latest
           - macos-26-intel
   push:
-    branches: [main, build/neos-iphone-17]
+    branches: [main]
     paths: [".github/workflows/ios-ipa-build.yml"]
 
 permissions:
@@ -21,7 +21,7 @@ jobs:
   build-ios:
     name: iOS Build
     # Only the approved transition from the previous main revision builds on push.
-    if: github.ref == 'refs/heads/build/neos-iphone-17' || github.event_name == 'workflow_dispatch' || (github.event.before == 'fbb1841cc65bec23a0e234e3fee3fefce3525667' && startsWith(github.event.head_commit.message, 'Register iPhones by email and record QR activations'))
+    if: github.event_name == 'workflow_dispatch' || (github.event.before == 'fbb1841cc65bec23a0e234e3fee3fefce3525667' && startsWith(github.event.head_commit.message, 'Register iPhones by email and record QR activations'))
     runs-on: ${{ github.event_name == 'push' && 'macos-26-intel' || inputs.mac || 'macos-latest' }}
     concurrency:
       group: neos-ipa-${{ github.ref }}
