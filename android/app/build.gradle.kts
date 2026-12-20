@@ -54,3 +54,19 @@ dependencies {
     implementation("com.google.firebase:firebase-analytics:21.5.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
 }
+
+// Flutter can package the plugin libraries without registering them when
+// building a new checkout with --no-pub. Fail before producing a broken APK.
+val registrantFile = layout.projectDirectory.file("src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java")
+val checkNeosPlugins by tasks.registering {
+    doLast {
+        val file = registrantFile.asFile
+        check(file.isFile) { "Run flutter pub get to generate Android plugin registration." }
+        val text = file.readText()
+        for (plugin in listOf("SharedPreferencesPlugin", "FlutterSecureStoragePlugin",
+                              "FlutterWireguardTunnelPlugin", "MobileScannerPlugin")) {
+            check(text.contains(".$plugin()")) { "Missing $plugin. Run flutter pub get before building." }
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(checkNeosPlugins) }
