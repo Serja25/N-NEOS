@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart'
 
 import 'apple_settings.dart';
 import 'android_update.dart';
+import 'update_alerts.dart';
 
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -56,6 +57,38 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     }
   }
 
+  final _alerts = UpdateAlerts();
+  Future<void>? _ready;
+  bool _updateOpen = false;
+  Future<void> _openUpdate() async {
+    if (!mounted || _updateOpen) return;
+    _updateOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xff17171b),
+          title: Text(
+            tr('Обновление приложения', 'App update'),
+            style: const TextStyle(color: Colors.white),
+          ),
+          content: SizedBox(
+            width: 340,
+            child: SingleChildScrollView(child: AndroidUpdate(inbox: _inbox)),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(tr('Закрыть', 'Close')),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      _updateOpen = false;
+    }
+  }
+
   int? _offeredBuild;
   Future<void> _syncPhone() async {
     if (_inbox.busy || _resetting) return;
@@ -72,14 +105,19 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
         if (validUpdate(update, installed)) {
           _offeredBuild = update['build'];
+          unawaited(
+            _ready?.then(
+              (_) => _alerts.show(update['build'], update['version']),
+            ),
+          );
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
                 tr('Доступно обновление НЕОСЬ', 'NEOS update available'),
               ),
               action: SnackBarAction(
-                label: tr('Настройки', 'Settings'),
-                onPressed: _settings,
+                label: tr('Открыть', 'Open'),
+                onPressed: _openUpdate,
               ),
             ),
           );
@@ -162,6 +200,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   @override
   void initState() {
     super.initState();
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      _ready = _alerts.start(_openUpdate);
+    }
     WidgetsBinding.instance.addObserver(this);
     unawaited(_syncPhone());
     _reactorController = AnimationController(
@@ -193,6 +234,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _alerts.active = false;
     _onlineIsland.dispose();
     _reactorController.dispose();
     _pulseController.dispose();
