@@ -106,7 +106,7 @@ def patch_host(text):
   }
 
   private func stop(""")
-    # Keep diagnostics passive: no second manager or extension IPC.
+    # Keep startup timing passive.
     text = text.replace("  private var requestID = 0", """  private var startTiming = [String: Int]()
   private var requestID = 0""")
     text = text.replace('    case "state":', """    case "neosStartTiming":
@@ -121,6 +121,49 @@ def patch_host(text):
               self.startTiming["call"] = Int((DispatchTime.now().uptimeNanoseconds - begin) / 1_000_000)
             }
             try manager.connection.startVPNTunnel(options: options)""")
+    # Reuse the status manager. No messages during VPN startup or shutdown.
+    text = text.replace('    case "state":', """    case "neosState":
+      loadManager { manager, _ in
+        guard let session = manager?.connection as? NETunnelProviderSession else {
+          result("down")
+          return
+        }
+        switch session.status {
+        case .connected:
+          if let fixed = self.fixedMode, self.startedSession === session {
+            result("up:" + fixed)
+            return
+          }
+          var completed = false
+          let finish: (String) -> Void = { state in
+            guard !completed else { return }
+            completed = true
+            result(state)
+          }
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { finish("up") }
+          self.readQueue.async {
+            do {
+              try session.sendProviderMessage(Data([20])) { response in
+                let state = response == Data([1]) ? "up:wg" : response == Data([2]) ? "up:awg" : "up"
+                DispatchQueue.main.async { finish(state) }
+              }
+            } catch {
+              DispatchQueue.main.async { finish("up") }
+            }
+          }
+        case .connecting, .reasserting: result("connecting")
+        default: result("down")
+        }
+      }
+    case "state":""", 1)
+    text = text.replace("  private var requestID = 0", """  private let readQueue = DispatchQueue(label: "neos.read-protocol")
+  private weak var startedSession: NEVPNConnection?
+  private var fixedMode: String?
+  private var requestID = 0""", 1)
+    text = text.replace("            try manager.connection.startVPNTunnel(options: options)", """            try manager.connection.startVPNTunnel(options: options)
+            self.startedSession = manager.connection
+            let requested = options["neosMode"] as? String ?? "wg"
+            self.fixedMode = requested == "auto" ? nil : requested""", 1)
     return text.replace("    proto.serverAddress = name",
                         "    proto.serverAddress = name\n    proto.disconnectOnSleep = false")
 
@@ -131,7 +174,8 @@ def patch_provider(text):
     text = remove_region(text, "  private let watchdogQueue", "  private lazy var adapter")
     monitor = (ROOT / "ios/PortMonitor.swift.inc").read_text(encoding="utf-8")
     selector = (ROOT / "ios/PortSelection.swift").read_text(encoding="utf-8")
-    text = text.replace("        self?.startWatchdog()", """        if mode != "awg" {
+    text = text.replace("        self?.startWatchdog()", """        self?.portQueue.async { [weak self] in self?.activeKind = mode == "awg" ? 2 : 1 }
+        if mode != "awg" {
           self?.monitorPorts(config, address: address, awg: alternate)
         }""")
     text = text.replace("    adapter.start(tunnelConfiguration: config)", """    let address = options?["endpoint"] as? String ?? ""
@@ -156,6 +200,14 @@ def patch_provider(text):
     text = text.replace("    adapter.stop {", "    stopPortSelection()\n    adapter.stop {")
     text = remove_region(text, "  open override func handleAppMessage(", "  private static func configuration(")
     text = text.replace("  private lazy var adapter", monitor + "\n  private lazy var adapter")
+    text = text.replace("  private static func configuration(", """  open override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)? = nil) {
+    guard messageData == Data([20]) else { completionHandler?(nil); return }
+    portQueue.async {
+      completionHandler?(Data([self.activeKind]))
+    }
+  }
+
+  private static func configuration(""", 1)
     return text + "\n" + selector
 
 

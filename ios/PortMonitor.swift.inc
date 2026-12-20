@@ -2,6 +2,7 @@
   private var portTimer: DispatchSourceTimer?
   private var portGeneration = 0
   private var selection = PortSelection()
+  private var activeKind: UInt8 = 0
   private var currentRoute = 0
   private var checkingPort = false
   private var retries = 0
@@ -61,6 +62,7 @@
                     guard let self = self, self.portGeneration == generation else { return }
                     self.selection = PortSelection(retries: self.retries)
                     if failure == nil {
+                      self.activeKind = target.interface.neosParameters.isEmpty ? 1 : 2
                       self.currentRoute = next
                       self.checkingPort = false
                       return

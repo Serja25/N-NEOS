@@ -25,6 +25,38 @@ const server = VPNServer(
 );
 
 void main() {
+  testWidgets(
+    'Top left status follows active protocol and clears on disconnect',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final bloc = VPNBloc(connect: () async => true);
+      bloc.add(const VPNProfileImported(server));
+      await tester.pumpWidget(
+        BlocProvider.value(
+          value: bloc,
+          child: const MaterialApp(home: ReactorHomeScreen()),
+        ),
+      );
+      for (final protocol in ['wg', 'awg']) {
+        bloc.add(
+          VPNStatusUpdated({'status': 'connected', 'activeProtocol': protocol}),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(
+          find.textContaining('· ${protocol.toUpperCase()}'),
+          findsOneWidget,
+        );
+      }
+      bloc.add(const VPNStatusUpdated({'status': 'disconnected'}));
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('· AWG'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(bloc.close);
+    },
+  );
   testWidgets('Portal submits once and waits for verified native status', (
     tester,
   ) async {

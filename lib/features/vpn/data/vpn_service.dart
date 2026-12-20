@@ -543,16 +543,21 @@ class VPNService {
     try {
       final tunnelState = Platform.isIOS
           ? await const MethodChannel('flutter_wireguard_tunnel')
-                .invokeMethod<String>('state')
+                .invokeMethod<String>('neosState')
                 .timeout(_statusTimeout)
           : (await _tunnel.state().timeout(_statusTimeout)).name;
       if (_starting || revision != _statusRevision) return;
       if (tunnelState == null) return;
-      final stateName = tunnelState.toLowerCase();
+      final parts = tunnelState.toLowerCase().split(':');
+      final stateName = parts.first;
       if (stateName == 'up' || stateName == 'connected') {
         _publish(
           VPNStatus.connected,
-          activeProtocol: Platform.isAndroid ? 'wg' : null,
+          activeProtocol: Platform.isAndroid
+              ? 'wg'
+              : parts.length == 2
+              ? parts.last
+              : null,
         );
       } else if (stateName == 'connecting' || stateName == 'reasserting') {
         _publish(VPNStatus.connecting);
