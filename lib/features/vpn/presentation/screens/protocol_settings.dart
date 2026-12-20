@@ -13,6 +13,9 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
   String mode = 'loading';
   String? error;
   bool busy = false;
+  String selectedMode = 'awg';
+  String? wgId;
+  Map<String, String> labels = {};
   @override
   void initState() {
     super.initState();
@@ -22,6 +25,12 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
   Future<void> refresh() async {
     try {
       final value = await VPNService.protocolMode();
+      if (value == 'standalone') {
+        final options = await VPNService.standaloneOptions();
+        selectedMode = options.mode;
+        wgId = options.selected;
+        labels = options.labels;
+      }
       if (mounted) {
         setState(() => mode = value);
       }
@@ -68,15 +77,24 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
           return;
         }
       }
-      await VPNService.setProtocol(value);
+      if (mode == 'standalone') {
+        await VPNService.setStandaloneMode(value, wgId);
+      } else {
+        await VPNService.setProtocol(value);
+      }
       await refresh();
     } catch (_) {
       if (mounted) {
         setState(
-          () => error = tr(
-            'Не удалось сохранить. Нужен мобильный QR AWG 3.1 от того же сервера НЕОСЬ.',
-            'Cannot save. Use the NEOS mobile AWG 3.1 QR for the same server.',
-          ),
+          () => error = mode == 'standalone'
+              ? tr(
+                  'Обновите профили и повторите выбор.',
+                  'Refresh profiles and try again.',
+                )
+              : tr(
+                  'Не удалось сохранить. Нужен мобильный QR AWG 3.1 от того же сервера НЕОСЬ.',
+                  'Cannot save. Use the NEOS mobile AWG 3.1 QR for the same server.',
+                ),
         );
       }
     } finally {
@@ -99,14 +117,57 @@ class _ProtocolSettingsState extends State<ProtocolSettings> {
         const SizedBox(height: 8),
         if (mode == 'loading')
           const LinearProgressIndicator()
-        else if (mode == 'standalone')
-          Text(
-            tr(
-              'AWG · отдельный профиль. Для смены откройте «Профили».',
-              'AWG only. Open Profiles to switch.',
+        else if (mode == 'standalone') ...[
+          if (labels.length > 1)
+            DropdownButton<String>(
+              value: wgId,
+              hint: Text(tr('Выберите профиль WG', 'Choose a WG profile')),
+              isExpanded: true,
+              items: [
+                for (final option in labels.entries)
+                  DropdownMenuItem(
+                    value: option.key,
+                    child: Text(option.value),
+                  ),
+              ],
+              onChanged: busy
+                  ? null
+                  : (id) {
+                      setState(() => wgId = id);
+                      if (selectedMode != 'awg') change(selectedMode);
+                    },
             ),
-          )
-        else if (mode == 'missing')
+          SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(
+                value: 'auto',
+                enabled: wgId != null,
+                label: Text(tr('Авто', 'Auto')),
+              ),
+              ButtonSegment(
+                value: 'wg',
+                enabled: wgId != null,
+                label: const Text('WG'),
+              ),
+              const ButtonSegment(value: 'awg', label: Text('AWG')),
+            ],
+            selected: {selectedMode},
+            onSelectionChanged: busy ? null : (s) => change(s.first),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            labels.isEmpty
+                ? tr(
+                    'Выбран AmneziaWG 3.1. Для WG и «Авто» получите профиль WireGuard этого сервера и обновите «Профили».',
+                    'AmneziaWG 3.1 is selected. To enable WG and Auto, get a WireGuard profile for this server and refresh Profiles.',
+                  )
+                : tr(
+                    'Изменения применятся при следующем подключении. «Авто» начинает с WG и при потере связи пробует AWG.',
+                    'Changes apply on the next connection. Auto tries WG first and switches to AWG if needed.',
+                  ),
+          ),
+        ] else if (mode == 'missing')
           Text(
             tr(
               'Сначала добавьте профиль WireGuard.',

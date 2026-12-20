@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart' show Sha256;
 import 'dart:convert';
 
 import 'awg_profile.dart';
+import 'phone_profiles.dart';
 
 import 'dart:async';
 import 'dart:io';
@@ -237,6 +238,116 @@ class VPNService {
     return raw == null ? null : WireGuardConfig.parse(raw);
   }
 
+  // Reference the WG key in the secure inbox without copying it.
+  static Future<String> _awgId(String profile) async =>
+      'standalone:${base64Url.encode((await Sha256().hash(utf8.encode(profile))).bytes)}';
+
+  static Future<Map<String, WireGuardConfig>> _wireGuards(
+    String profile,
+  ) async {
+    final host = (AwgProfile.readStandalone(profile)['endpoint'] as String)
+        .split(':')
+        .first;
+    final result = <String, WireGuardConfig>{};
+    Future<void> add(String raw) async {
+      if (raw.startsWith(AwgProfile.prefix)) return;
+      final wg = WireGuardConfig.parse(raw);
+      if (wg.endpoint.split(':').first != host ||
+          wg.privateKey == null ||
+          wg.validate() != null) {
+        return;
+      }
+      result[await _pairId(wg)] = wg;
+    }
+
+    final inbox = PhoneProfiles();
+    try {
+      await inbox.loadCached();
+      for (final p in inbox.profiles) {
+        if (p['awg'] != null) continue;
+        try {
+          await add(inbox.configuration(p));
+        } catch (_) {
+          continue;
+        }
+      }
+    } finally {
+      inbox.dispose();
+    }
+    final qr = await savedQr();
+    if (qr != null) {
+      try {
+        await add(qr);
+      } catch (_) {
+        /* Ignore obsolete imports. */
+      }
+    }
+    return result;
+  }
+
+  static Future<({String mode, String? selected, Map<String, String> labels})>
+  standaloneOptions() async {
+    final profile = await _storage.read(key: _profileKey);
+    if (profile == null || !profile.startsWith(AwgProfile.prefix)) {
+      throw const FormatException();
+    }
+    final saved = (await _pairsMap())[await _awgId(profile)];
+    final choices = await _wireGuards(profile);
+    final selected = saved?['wg'] as String?;
+    final valid = choices.containsKey(selected);
+    return (
+      mode: valid ? saved['mode'] as String : 'awg',
+      selected: valid
+          ? selected
+          : (choices.length == 1 ? choices.keys.first : null),
+      labels: choices.map(
+        (id, wg) => MapEntry(id, 'WG · ${wg.address} · ${wg.endpoint}'),
+      ),
+    );
+  }
+
+  static Future<void> setStandaloneMode(String mode, String? wgId) async {
+    final profile = await _storage.read(key: _profileKey);
+    if (profile == null ||
+        !profile.startsWith(AwgProfile.prefix) ||
+        !['auto', 'awg', 'wg'].contains(mode)) {
+      throw const FormatException();
+    }
+    final pairs = await _pairsMap();
+    final id = await _awgId(profile);
+    if (mode == 'awg') {
+      pairs.remove(id);
+    } else {
+      if (!(await _wireGuards(profile)).containsKey(wgId)) {
+        throw const FormatException();
+      }
+      pairs[id] = {'mode': mode, 'wg': wgId};
+    }
+    await _storage.write(key: _pairs, value: jsonEncode(pairs));
+  }
+
+  static Future<Map<String, dynamic>> standaloneArguments(
+    String profile,
+  ) async {
+    final awg = AwgProfile.readStandalone(profile);
+    final choice = (await _pairsMap())[await _awgId(profile)];
+    if (choice != null &&
+        (choice['mode'] == 'wg' || choice['mode'] == 'auto')) {
+      final wg = (await _wireGuards(profile))[choice['wg']];
+      if (wg != null) {
+        final args = wg.toMap()..removeWhere((_, v) => v == null);
+        if (choice['mode'] == 'auto') {
+          args['neosAwg'] = awg;
+          args['neosMode'] = 'auto';
+        }
+        return args;
+      }
+    }
+    return (Map<String, dynamic>.from(awg)..remove('parameters'))
+      ..['neosAwg'] = awg
+      ..['neosMode'] = 'awg';
+  }
+
   static Future<String> protocolMode() async {
     if ((await _storage.read(key: _profileKey))
             ?.startsWith(AwgProfile.prefix) ==
@@ -298,7 +409,8 @@ class VPNService {
         // Reconcile the actual system state below.
       }
       if (generation + 1 != _startGeneration) return false;
-      const message = "iOS не ответила за 45 секунд. Проверьте разрешение VPN и повторите.";
+      const message =
+          "iOS не ответила за 45 секунд. Проверьте разрешение VPN и повторите.";
       _publish(VPNStatus.failed, error: message);
       throw PlatformException(code: "vpn_start_timeout", message: message);
     } finally {
@@ -325,10 +437,8 @@ class VPNService {
         return false;
       }
       if (profile.startsWith(AwgProfile.prefix)) {
-        final awg = AwgProfile.readStandalone(profile);
-        final args = Map<String, dynamic>.from(awg)..remove('parameters');
-        args['neosAwg'] = awg;
-        args['neosMode'] = 'awg';
+        final args = await standaloneArguments(profile);
+        if (generation != _startGeneration) return false;
         final started = await const MethodChannel('flutter_wireguard_tunnel')
             .invokeMethod<bool>('up', args);
         if (generation != _startGeneration) return false;
@@ -349,7 +459,10 @@ class VPNService {
         if (problem != null) throw WireGuardException('bad_config', problem);
         final args = wg.toMap()..removeWhere((_, v) => v == null);
         if (pair != null && pair['mode'] != 'wg') {
-          args['neosAwg'] = AwgProfile.decode(pair['qr'], wg.endpoint.split(':').first);
+          args['neosAwg'] = AwgProfile.decode(
+            pair['qr'],
+            wg.endpoint.split(':').first,
+          );
           args['neosMode'] = pair['mode'];
         }
         final started = await const MethodChannel('flutter_wireguard_tunnel')
@@ -437,7 +550,10 @@ class VPNService {
       if (tunnelState == null) return;
       final stateName = tunnelState.toLowerCase();
       if (stateName == 'up' || stateName == 'connected') {
-        _publish(VPNStatus.connected, activeProtocol: Platform.isAndroid ? 'wg' : null);
+        _publish(
+          VPNStatus.connected,
+          activeProtocol: Platform.isAndroid ? 'wg' : null,
+        );
       } else if (stateName == 'connecting' || stateName == 'reasserting') {
         _publish(VPNStatus.connecting);
       } else {

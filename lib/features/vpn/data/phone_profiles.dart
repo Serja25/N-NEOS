@@ -48,6 +48,11 @@ class PhoneProfiles extends ChangeNotifier {
     return text == null ? null : jsonDecode(text) as Map<String, dynamic>;
   }
 
+  // Resolve only profiles already saved on this device. No network request.
+  Future<void> loadCached() async {
+    _vault ??= await _read(_vaultKey);
+  }
+
   Future<void> _save(Map<String, dynamic> value) async {
     await _storage.write(key: _vaultKey, value: jsonEncode(value));
     _vault = value;
