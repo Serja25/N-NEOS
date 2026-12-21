@@ -14,6 +14,11 @@ class UpdateAlerts {
     try {
       await plugin.initialize(
         const InitializationSettings(
+          iOS: DarwinInitializationSettings(
+            requestAlertPermission: false,
+            requestBadgePermission: false,
+            requestSoundPermission: false,
+          ),
           android: AndroidInitializationSettings('@mipmap/ic_launcher'),
         ),
         onDidReceiveNotificationResponse: (event) {
@@ -38,8 +43,16 @@ class UpdateAlerts {
           .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin
           >();
-      if (android == null) return;
-      if (await android.areNotificationsEnabled() != true) {
+      final ios = plugin
+          .resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin
+          >();
+      if (ios != null) {
+        if (await ios.requestPermissions(alert: true, sound: true) != true)
+          return;
+      } else if (android == null) {
+        return;
+      } else if (await android.areNotificationsEnabled() != true) {
         if (prefs.getBool('neos.update.asked') == true || !active) return;
         await prefs.setBool('neos.update.asked', true);
         if (await android.requestNotificationsPermission() != true) return;
@@ -53,6 +66,10 @@ class UpdateAlerts {
           'Version $version · $build. Tap to view the update.',
         ),
         NotificationDetails(
+          iOS: const DarwinNotificationDetails(
+            presentAlert: true,
+            presentSound: true,
+          ),
           android: AndroidNotificationDetails(
             'neos_app_updates',
             tr('Обновления приложения', 'App updates'),

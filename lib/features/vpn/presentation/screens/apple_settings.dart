@@ -10,7 +10,7 @@ import 'package:neos/features/settings/data/live_activity_preference.dart';
 import '../../data/phone_profiles.dart';
 import 'phone_profiles_screen.dart';
 import 'protocol_settings.dart';
-import 'android_update.dart';
+import 'app_update.dart';
 
 const _blue = Color(0xff409cff);
 const _secondary = Color(0xffa4a4ab);
@@ -93,7 +93,8 @@ class AppleSettings extends StatelessWidget {
               'Link the app using your email address.',
             ),
           ),
-          if (defaultTargetPlatform == TargetPlatform.android)
+          if (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS)
             _Group([
               _Row(
                 label: tr('Обновление приложения', 'App update'),
@@ -101,7 +102,7 @@ class AppleSettings extends StatelessWidget {
                 color: 0xff30b661,
                 onTap: () => open(
                   tr('Обновление приложения', 'App update'),
-                  () => AndroidUpdate(inbox: inbox),
+                  () => AppUpdate(inbox: inbox),
                 ),
               ),
             ]),

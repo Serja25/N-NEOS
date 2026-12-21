@@ -75,6 +75,9 @@ void main() {
       tr('Комета в Dynamic Island', 'Dynamic Island comet'),
     );
     await tester.scrollUntilVisible(comet, 160);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(comet);
+    await tester.pumpAndSettle();
     await tester.tap(comet);
     await tester.pumpAndSettle();
     expect(writes, [false]);

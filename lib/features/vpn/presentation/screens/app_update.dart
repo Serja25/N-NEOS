@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -20,14 +22,14 @@ bool validUpdate(Map<String, dynamic>? info, int current) {
       RegExp(r'^\d+\.\d+\.\d+$').hasMatch(info['version']);
 }
 
-class AndroidUpdate extends StatefulWidget {
-  const AndroidUpdate({super.key, required this.inbox});
+class AppUpdate extends StatefulWidget {
+  const AppUpdate({super.key, required this.inbox});
   final PhoneProfiles inbox;
   @override
-  State<AndroidUpdate> createState() => _AndroidUpdateState();
+  State<AppUpdate> createState() => _AppUpdateState();
 }
 
-class _AndroidUpdateState extends State<AndroidUpdate> {
+class _AppUpdateState extends State<AppUpdate> {
   static bool downloading = false;
   bool busy = false;
   String status = '';
@@ -49,7 +51,7 @@ class _AndroidUpdateState extends State<AndroidUpdate> {
     try {
       final local = await PackageInfo.fromPlatform();
       await widget.inbox.sync();
-      final info = widget.inbox.androidUpdate;
+      final info = widget.inbox.appUpdate;
       if (!widget.inbox.paired) {
         status = tr(
           'Привяжите телефон в разделе «Веб-панель».',
@@ -89,18 +91,35 @@ class _AndroidUpdateState extends State<AndroidUpdate> {
       status = tr('Загрузка…', 'Downloading…');
     });
     try {
-      await widget.inbox.downloadAndroidUpdate(info['build'], info['size'], (
-        n,
-        total,
-      ) {
-        if (mounted && (n / total - (progress ?? 0)) >= 0.005)
-          setState(() => progress = n / total);
-      });
+      final file = await widget.inbox.downloadAppUpdate(
+        info['build'],
+        info['size'],
+        (n, total) {
+          if (mounted && (n / total - (progress ?? 0)) >= 0.005)
+            setState(() => progress = n / total);
+        },
+      );
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       setState(() {
         progress = null;
-        status = tr('Проверяем подпись…', 'Checking signature…');
+        status = Platform.isIOS
+            ? tr('Проверяем IPA…', 'Checking IPA…')
+            : tr('Проверяем подпись…', 'Checking signature…');
       });
+      if (Platform.isIOS) {
+        final shared = await const MethodChannel('neos/updates')
+            .invokeMethod<bool>('shareIPA', {
+              'path': file.path,
+              'sha256': info['sha256'],
+            });
+        status = shared == true
+            ? tr(
+                'Завершите установку через DDE Store.',
+                'Complete installation in DDE Store.',
+              )
+            : tr('Передача отменена.', 'Sharing cancelled.');
+        return;
+      }
       await const MethodChannel('neos/updates')
           .invokeMethod<bool>('install', info['sha256']);
       status = tr(
@@ -109,7 +128,7 @@ class _AndroidUpdateState extends State<AndroidUpdate> {
       );
     } catch (_) {
       status = tr(
-        'Не удалось загрузить или проверить APK. Обновите список и попробуйте снова.',
+        'Не удалось загрузить или проверить файл. Обновите список и попробуйте снова.',
         'Download or verification failed. Check again.',
       );
     } finally {
@@ -132,17 +151,26 @@ class _AndroidUpdateState extends State<AndroidUpdate> {
       if (next != null && !busy)
         FilledButton(
           onPressed: install,
-          child: Text(tr('Скачать и установить', 'Download and install')),
+          child: Text(
+            Platform.isIOS
+                ? tr('Скачать IPA', 'Download IPA')
+                : tr('Скачать и установить', 'Download and install'),
+          ),
         ),
       TextButton(
         onPressed: busy ? null : check,
         child: Text(tr('Проверить обновления', 'Check for updates')),
       ),
       Text(
-        tr(
-          'Новые версии поступают из панели НЕОСЬ. Установка начнётся только после вашего подтверждения в Android.',
-          'Updates come from the NEOS panel. Installation requires your confirmation in Android.',
-        ),
+        Platform.isIOS
+            ? tr(
+                'Выберите DDE Store в меню «Поделиться» или сохраните IPA в «Файлы» и импортируйте в DDE Store. Потребуется подпись приложения и VPN-расширения.',
+                'Choose DDE Store in the share sheet or save to Files and import the IPA in DDE Store. Both the app and VPN extension require signing.',
+              )
+            : tr(
+                'Новые версии поступают из панели НЕОСЬ. Установка начнётся только после вашего подтверждения в Android.',
+                'Updates come from the NEOS panel. Installation requires your confirmation in Android.',
+              ),
         style: const TextStyle(color: Color(0xffa4a4ab)),
       ),
     ],

@@ -45,14 +45,14 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         expect(
-          find.textContaining('· ${protocol.toUpperCase()}'),
+          find.textContaining('${protocol.toUpperCase()} ·'),
           findsOneWidget,
         );
       }
       bloc.add(const VPNStatusUpdated({'status': 'disconnected'}));
       await tester.pump();
       await tester.pump();
-      expect(find.textContaining('· AWG'), findsNothing);
+      expect(find.textContaining('AWG ·'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(bloc.close);
     },

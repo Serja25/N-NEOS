@@ -201,6 +201,7 @@ async function loadLiveData() {
 
 function returnToPreview() {
   document.querySelector('#android-dialog')?.close();
+  document.querySelector('#ios-dialog')?.close();
   inlineChecks.clear();
   if (sendDialog.open) sendDialog.close();
   apiToken = null;
@@ -1417,8 +1418,9 @@ document.querySelector('#users-table').addEventListener('click',event=>{
   };
 });
 
-const otaDialog=document.querySelector('#android-dialog');
-const ota=id=>document.querySelector('#android-'+id);
+for (const platform of ['android','ios']) {
+const otaDialog=document.querySelector('#'+platform+'-dialog');
+const ota=id=>document.querySelector('#'+platform+'-'+id);
 let otaInfo=null, otaEnabled=false;
 function clearAndroidLink(){
   ota('link').hidden=true;
@@ -1433,7 +1435,7 @@ async function loadAndroid(action){
   ota('enable').disabled=ota('qr').disabled=true;
   ota('status').textContent='Проверяем сборку…';
   try {
-    const response=await apiRequest('/admin/android',action?{method:'POST',body:{action,sha256:otaInfo.sha256}}:{});
+    const response=await apiRequest('/admin/'+platform,action?{method:'POST',body:{action,sha256:otaInfo.sha256}}:{});
     if(!otaDialog.open||session!==apiToken)return;
     if(!action)otaInfo=response.info;
     if(!otaInfo)throw Error('На сервере нет подготовленной сборки.');
@@ -1455,5 +1457,7 @@ ota('enable').onclick=()=>loadAndroid(otaEnabled?'disable':'enable');
 ota('qr').onclick=()=>loadAndroid('qr');
 ota('copy').onclick=async()=>{
   try{await navigator.clipboard.writeText(ota('file').href);ota('copy').textContent='Скопировано';}
-  catch{ota('status').textContent='Скопируйте адрес ссылки «Скачать APK».';}
+  catch{ota('status').textContent='Скопируйте адрес ссылки «Скачать файл».';}
 };
+
+}

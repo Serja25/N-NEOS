@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:neos/features/vpn/presentation/screens/android_update.dart';
+import 'package:neos/features/vpn/presentation/screens/app_update.dart';
 
 void main() {
   test('Android update accepts only newer well-formed releases', () {

@@ -507,7 +507,13 @@ class VPNService {
   static Future<bool> disconnect() async {
     _startGeneration++;
     try {
-      await _stopTunnel();
+      if (Platform.isIOS) {
+        await const MethodChannel('flutter_wireguard_tunnel')
+            .invokeMethod<bool>('neosPause')
+            .timeout(const Duration(seconds: 10));
+      } else {
+        await _stopTunnel();
+      }
       _publish(VPNStatus.disconnected);
       return true;
     } catch (error) {

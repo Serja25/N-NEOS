@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
 import 'apple_settings.dart';
-import 'android_update.dart';
+import 'app_update.dart';
 import 'update_alerts.dart';
 
 import 'package:package_info_plus/package_info_plus.dart';
@@ -74,7 +74,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           ),
           content: SizedBox(
             width: 340,
-            child: SingleChildScrollView(child: AndroidUpdate(inbox: _inbox)),
+            child: SingleChildScrollView(child: AppUpdate(inbox: _inbox)),
           ),
           actions: [
             TextButton(
@@ -94,8 +94,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     if (_inbox.busy || _resetting) return;
     await _inbox.sync();
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-    final update = _inbox.androidUpdate;
-    if (defaultTargetPlatform == TargetPlatform.android &&
+    final update = _inbox.appUpdate;
+    if ((defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS) &&
         update != null &&
         update['build'] != _offeredBuild) {
       try {
@@ -200,7 +201,8 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   @override
   void initState() {
     super.initState();
-    if (defaultTargetPlatform == TargetPlatform.android) {
+    if (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS) {
       _ready = _alerts.start(_openUpdate);
     }
     WidgetsBinding.instance.addObserver(this);
@@ -1039,8 +1041,12 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                   style: TextStyle(color: neos.coldSilver, fontSize: 11),
                 ),
               Text(
-                isOnline && state.activeProtocol != null
-                    ? '$statusText · ${state.activeProtocol!.toUpperCase()}'
+                isOnline &&
+                        const {
+                          'wg',
+                          'awg',
+                        }.contains(state.activeProtocol?.toLowerCase())
+                    ? '${state.activeProtocol!.toUpperCase()} · $statusText'
                     : statusText,
                 style: TextStyle(
                   color: statusColor,

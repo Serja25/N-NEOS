@@ -260,7 +260,7 @@ class PhoneProfiles extends ChangeNotifier {
     return false;
   }
 
-  Future<File> downloadAndroidUpdate(
+  Future<File> downloadAppUpdate(
     int build,
     int size,
     void Function(int, int) progress,
@@ -275,10 +275,12 @@ class PhoneProfiles extends ChangeNotifier {
       '${(await getTemporaryDirectory()).path}/neos-update',
     );
     await dir.create(recursive: true);
-    final file = File('${dir.path}/release.apk');
+    final file = File(
+      '${dir.path}/${Platform.isIOS ? 'NEOS.ipa' : 'release.apk'}',
+    );
     final cancel = CancelToken();
     await _api.download(
-      'update/$build',
+      Platform.isIOS ? 'ios-update/$build' : 'update/$build',
       file.path,
       cancelToken: cancel,
       options: Options(
@@ -298,6 +300,9 @@ class PhoneProfiles extends ChangeNotifier {
   }
 
   Map<String, dynamic>? androidUpdate;
+  Map<String, dynamic>? iosUpdate;
+  Map<String, dynamic>? get appUpdate =>
+      Platform.isIOS ? iosUpdate : androidUpdate;
 
   Future<void>? _syncing;
   Future<void> sync({String? code}) {
@@ -354,7 +359,10 @@ class PhoneProfiles extends ChangeNotifier {
         },
       );
       androidUpdate = null;
+      iosUpdate = null;
       final response = await _api.get('profiles', options: options);
+      final ios = response.data['data']['iosUpdate'];
+      if (ios is Map<String, dynamic>) iosUpdate = ios;
       final meta = response.data['data']['androidUpdate'];
       if (meta is Map<String, dynamic>) androidUpdate = meta;
       final received = List<Map<String, dynamic>>.from(

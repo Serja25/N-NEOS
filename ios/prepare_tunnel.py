@@ -78,7 +78,7 @@ def patch_host(text):
     text = text.replace("            if reached {", """            guard self.requestID == token else { result(false); return }
             if reached {""")
     text = remove_region(text, "  private func down(", "  private func stop(")
-    text = text.replace("  private func stop(", """  private func down(_ result: @escaping FlutterResult) {
+    text = text.replace("  private func stop(", """  private func down(_ result: @escaping FlutterResult, preserve: Bool = false) {
     requestID += 1
     let token = requestID
     loadManager { [weak self] manager, error in
@@ -93,7 +93,14 @@ def patch_host(text):
           result(FlutterError(code: "stop_timeout", message: "VPN stop timed out", details: nil))
           return
         }
-        guard manager.isEnabled || manager.isOnDemandEnabled else { result(true); return }
+        if preserve { result(true); return }
+        let proto = manager.protocolConfiguration as? NETunnelProviderProtocol
+        let hasID = proto?.providerConfiguration?["neosResumeID"] != nil
+        guard manager.isEnabled || manager.isOnDemandEnabled || hasID else { result(true); return }
+        if let proto = proto, hasID {
+          proto.providerConfiguration = nil
+          manager.protocolConfiguration = proto
+        }
         manager.isOnDemandEnabled = false
         manager.onDemandRules = nil
         manager.isEnabled = false
@@ -122,7 +129,9 @@ def patch_host(text):
             }
             try manager.connection.startVPNTunnel(options: options)""")
     # Reuse the status manager. No messages during VPN startup or shutdown.
-    text = text.replace('    case "state":', """    case "neosState":
+    text = text.replace('    case "state":', """    case "neosPause":
+      down(result, preserve: true)
+    case "neosState":
       loadManager { manager, _ in
         guard let session = manager?.connection as? NETunnelProviderSession else {
           result("down")
@@ -165,16 +174,23 @@ def patch_host(text):
             let requested = options["neosMode"] as? String ?? "wg"
             self.fixedMode = requested == "auto" ? nil : requested""", 1)
     return text.replace("    proto.serverAddress = name",
-                        "    proto.serverAddress = name\n    proto.disconnectOnSleep = false")
+                        '    proto.serverAddress = name\n    proto.disconnectOnSleep = false\n    proto.providerConfiguration = ["neosResumeID": UUID().uuidString]')
 
 
 def patch_provider(text):
     # iOS suspends Runner normally. Only NetworkExtension owns the tunnel.
     text = remove_region(text, "  /// The app pings", "  private let log")
     text = remove_region(text, "  private let watchdogQueue", "  private lazy var adapter")
+    resume = (ROOT / "ios/ControlCenter.swift.inc").read_text(encoding="utf-8")
+    text = text.replace("import Foundation", "import Foundation\nimport Security", 1)
+    text = text.replace("  open override func startTunnel(", resume + "\n  open override func startTunnel(", 1)
+    text = text.replace("    guard let config = Self.configuration(from: options) else {", """    let fromApp = options?["privateKey"] != nil
+    let options = fromApp ? options : restoredTunnel()
+    guard let config = Self.configuration(from: options) else {""", 1)
     monitor = (ROOT / "ios/PortMonitor.swift.inc").read_text(encoding="utf-8")
     selector = (ROOT / "ios/PortSelection.swift").read_text(encoding="utf-8")
-    text = text.replace("        self?.startWatchdog()", """        self?.portQueue.async { [weak self] in self?.activeKind = mode == "awg" ? 2 : 1 }
+    text = text.replace("        self?.startWatchdog()", """        if fromApp, let saved = options { self?.rememberTunnel(saved) }
+        self?.portQueue.async { [weak self] in self?.activeKind = mode == "awg" ? 2 : 1 }
         if mode != "awg" {
           self?.monitorPorts(config, address: address, awg: alternate)
         }""")
@@ -220,10 +236,13 @@ def check_sources(host, provider):
     if not all(value in host for value in (
         'options["neosAwg"]', "manager.isEnabled = false", "manager.isOnDemandEnabled = false",
         "let token = requestID", "guard self.requestID == token, manager.isEnabled",
+        'case "neosPause":', 'if preserve { result(true); return }', 'proto.providerConfiguration = nil',
+        'proto.providerConfiguration = ["neosResumeID": UUID().uuidString]',
         "proto.disconnectOnSleep = false", 'case "down":', "self.stop(manager.connection)",
         "connection.stopVPNTunnel()", "connection.startVPNTunnel(options: options)",
     )) or not all(value in provider for value in (
-        "self?.monitorPorts(config,", "stopPortSelection()\n    adapter.stop", "struct PortSelection", "iface.neosParameters = fields",
+        "import Security", "fromApp ? options : restoredTunnel()", "self?.rememberTunnel(saved)",
+        "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly", "self?.monitorPorts(config,", "stopPortSelection()\n    adapter.stop", "struct PortSelection", "iface.neosParameters = fields",
         "adapter.start(", "adapter.stop {", "completionHandler(error)", "completionHandler()",
     )):
         raise SystemExit("Incomplete iOS tunnel implementation.")
