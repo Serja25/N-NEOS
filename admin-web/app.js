@@ -271,11 +271,12 @@ function presenceLabel(peer) {
   return peer.status==='active' ? `<span class="vpn-user-state ${online?'recent':'quiet'}">${label}</span>` : '';
 }
 function deliveryLabel(peer) {
+  if (peer.source === 'iphone' && peer.status === 'revoked') return '<span class="delivery-status">Доступ отозван · профиль недоступен на телефоне</span>';
   if (peer.source !== 'iphone' || peer.status !== 'active' || !peer.phone_assigned) return '';
   const time = peer.phone_received;
   const message = Number.isFinite(time) && time > 0
-    ? 'Получено на iPhone · ' + localScanTime.format(time)
-    : 'Ожидает получения · откройте «Профили» на iPhone';
+    ? 'Получено на телефоне · ' + localScanTime.format(time)
+    : 'Ожидает получения · откройте «Профили VPN» на телефоне';
   return '<span class="delivery-status">' + escapeHtml(message) + '</span>';
 }
 function profileInfo(peer) {
