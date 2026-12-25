@@ -46,6 +46,7 @@ AllowedIPs = 0.0.0.0/0
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Netherlands · NL'), findsOneWidget);
+    expect(find.text('🇳🇱'), findsOneWidget);
     expect(find.text('WG · ЗАЩИЩЁНО'), findsOneWidget);
     bloc.add(
       const VPNStatusUpdated({'status': 'connected', 'activeProtocol': 'awg'}),
@@ -59,6 +60,10 @@ AllowedIPs = 0.0.0.0/0
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('AWG · ЗАЩИЩЁНО'), findsNothing);
     expect(find.text('ЗАЩИЩЁНО'), findsOneWidget);
+    bloc.add(const VPNStatusUpdated({'status': 'disconnected'}));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('WG · НЕ ЗАЩИЩЁНО'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });

@@ -30,7 +30,7 @@ function validEmail(value) {
       !part.startsWith('-') && !part.endsWith('-'));
 }
 
-export function installPhones(app, db, requireAdmin, allowOperation, parseOwner, locate = () => ({}), updateDir = null) {
+export function installPhones(app, db, requireAdmin, allowOperation, parseOwner, locate = () => ({}), updateDir = null, removal = null) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS phones (
       id TEXT PRIMARY KEY, label TEXT NOT NULL, owner_name TEXT NOT NULL, email TEXT NOT NULL,
@@ -217,6 +217,31 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
   }
   const iosOffered = updateDir ? installUpdates(app, updateDir, requireAdmin, auth, allowOperation, 'ios') : () => ({});
   const offered = updateDir ? installUpdates(app, updateDir, requireAdmin, auth, allowOperation) : () => ({});
+  app.delete('/api/v1/phones/profiles/:peer',auth,async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    if (!allowOperation('phone-revoke:'+req.phone.id, 12, 60000)) return fail(res,429,'Повторите позже.');
+    const peer=db.prepare(`SELECT w.* FROM phone_profiles p JOIN phone_keys k ON k.pub=p.pub
+      JOIN wireguard_peers w ON w.id=p.peer AND w.public_key=p.pub
+      WHERE k.phone=? AND p.peer=? AND w.source='iphone'`).get(req.phone.id,req.params.peer);
+    if(!peer) return fail(res,404,'Профиль не найден.');
+    if(peer.status==='revoked') return res.json({data:{revoked:true}});
+    const server=db.prepare('SELECT * FROM servers WHERE id=?').get(peer.server_id);
+    if(peer.status!=='active'||!server||!removal||!removal.managed(server)||
+       !['wg','awg'].includes(peer.protocol)||removal.busy.has(peer.user_id))
+      return fail(res,409,'Отзыв сейчас недоступен.');
+    removal.busy.add(peer.user_id);
+    try {
+      await removal.remove(server,peer);
+      db.transaction(()=>{
+        db.prepare("UPDATE wireguard_peers SET status='revoked',revoked_at=? WHERE id=? AND status='active' AND public_key=?")
+          .run(new Date().toISOString(),peer.id,peer.public_key);
+        removal.recount(peer.user_id);
+      })();
+      res.json({data:{revoked:true}});
+    } catch {
+      fail(res,502,'Сервер не подтвердил отзыв.');
+    } finally { removal.busy.delete(peer.user_id); }
+  });
   app.get('/api/v1/phones/profiles',auth,(req,res)=>{
     res.set('Cache-Control','no-store');
     const supportsAwg = req.get('X-Neos-Awg') === '1';

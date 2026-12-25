@@ -31,6 +31,7 @@ import 'package:neos/core/widgets/first_launch_splash.dart';
 import '../../data/vpn_service.dart';
 import '../../data/phone_profiles.dart';
 import 'phone_profiles_screen.dart';
+import 'server_picker.dart';
 import '../bloc/vpn_bloc.dart';
 import 'reactor_painters.dart';
 
@@ -140,6 +141,92 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     }
   }
 
+  late Future<String?> _preferred = VPNService.preferredProtocol();
+  void _reloadProtocol() {
+    if (mounted) {
+      final next = VPNService.preferredProtocol();
+      setState(() {
+        _preferred = next;
+      });
+    }
+  }
+
+  Future<void> _pickServer() async {
+    final result = await showModalBottomSheet<Object>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xff101728),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => ServerPicker(_inbox),
+    );
+    if (!mounted) return;
+    if (result == ProfileAction.manage) return _openProfiles();
+    await _applyProfile(result);
+  }
+
+  Future<void> _revoke(Map<String, dynamic> p) async {
+    final protocol = p['awg'] == null ? 'WG' : 'AWG';
+    final answer = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('Отозвать доступ?', 'Revoke access?')),
+        content: Text(
+          "${p['name']}\n$protocol · ${p['endpoint']}\n\n"
+          "${tr('Панель удалит этот профиль с телефона и отзовёт его на сервере. Для повторного подключения понадобится новый профиль. Другие устройства сохранят доступ.', 'The panel will revoke this profile and remove it from this phone. You will need a new profile to reconnect. Other devices keep access.')}",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(tr('Отмена', 'Cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              tr('Отозвать', 'Revoke'),
+              style: const TextStyle(color: Colors.redAccent),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || answer != true) return;
+    final bloc = context.read<VPNBloc>();
+    if (bloc.state.isConnected || bloc.state.isConnecting) return;
+    final messenger = ScaffoldMessenger.of(context);
+    bool revoked = false;
+    try {
+      final config = _inbox.configuration(p);
+      await _inbox.revoke(p['id'] as String);
+      revoked = true;
+      final cleared = await VPNService.forgetRevoked(config);
+      if (!mounted) return;
+      if (cleared) bloc.add(VPNLocalReset());
+      _reloadProtocol();
+      messenger.showSnackBar(
+        SnackBar(content: Text(tr('Доступ отозван', 'Access revoked'))),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            revoked
+                ? tr(
+                    'Доступ отозван. Обновите список.',
+                    'Access revoked. Refresh the list.',
+                  )
+                : tr(
+                    'Не удалось подтвердить отзыв. Обновите профили и повторите.',
+                    'Could not confirm revocation. Refresh profiles and retry.',
+                  ),
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _openProfiles() async {
     unawaited(_syncPhone());
     final result = await Navigator.of(context).push<Object>(
@@ -147,7 +234,11 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     );
     if (!mounted) return;
     if (result == ProfileMenuAction.reset) return _reset();
-    if (result is! String) return;
+    await _applyProfile(result);
+  }
+
+  Future<void> _applyProfile(Object? result) async {
+    if (result is! String && result is! RevokeProfile) return;
     final state = context.read<VPNBloc>().state;
     if (state.isConnected || state.isConnecting) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -163,7 +254,12 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       return;
     }
     try {
-      final server = await VPNService.importProfile(result, fromPanel: true);
+      if (result is RevokeProfile) return await _revoke(result.profile);
+      final server = await VPNService.importProfile(
+        result as String,
+        fromPanel: true,
+      );
+      _reloadProtocol();
       if (!mounted) return;
       context.read<VPNBloc>().add(VPNProfileImported(server));
       ScaffoldMessenger.of(context).showSnackBar(
@@ -369,6 +465,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         }
       }
       final server = await VPNService.importProfile(profile);
+      _reloadProtocol();
       if (!mounted) return;
       context.read<VPNBloc>().add(VPNProfileImported(server));
       ScaffoldMessenger.of(context)
@@ -939,7 +1036,16 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
             alignment: Alignment.centerLeft,
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: _buildStatusIndicator(state, neos),
+              child: Semantics(
+                button: true,
+                label: tr('Выбор сервера', 'Select server'),
+                child: GestureDetector(
+                  key: const Key('server-picker'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _pickServer,
+                  child: _buildStatusIndicator(state, neos),
+                ),
+              ),
             ),
           ),
         ),
@@ -1004,6 +1110,10 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (server != null) ...[
+            ServerFlag(countryCode),
+            const SizedBox(width: 9),
+          ],
           // Пульсирующая точка статуса
           AnimatedBuilder(
             animation: _pulseController,
@@ -1040,21 +1150,27 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
                         ].where((value) => value.isNotEmpty).join(' · '),
                   style: TextStyle(color: neos.coldSilver, fontSize: 11),
                 ),
-              Text(
-                isOnline &&
-                        const {
-                          'wg',
-                          'awg',
-                        }.contains(state.activeProtocol?.toLowerCase())
-                    ? '${state.activeProtocol!.toUpperCase()} · $statusText'
-                    : statusText,
-                style: TextStyle(
-                  color: statusColor,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.8,
-                  fontFamily: 'JetBrainsMono',
-                ),
+              FutureBuilder<String?>(
+                future: _preferred,
+                builder: (context, pref) {
+                  final live = state.activeProtocol?.toUpperCase();
+                  final mode = isOnline
+                      ? (live == 'WG' || live == 'AWG' ? live : null)
+                      : server == null
+                      ? null
+                      : pref.data ??
+                            (server.name.startsWith('AWG ·') ? 'AWG' : 'WG');
+                  return Text(
+                    mode == null ? statusText : '$mode · $statusText',
+                    style: TextStyle(
+                      color: statusColor,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.8,
+                      fontFamily: 'JetBrainsMono',
+                    ),
+                  );
+                },
               ),
               Text(
                 endpointHost.isEmpty
@@ -1074,6 +1190,8 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
               ),
             ],
           ),
+          const SizedBox(width: 8),
+          Icon(Icons.expand_more, color: neos.coldSilver, size: 20),
         ],
       ),
     );
@@ -1096,6 +1214,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         ),
       ),
     );
+    _reloadProtocol();
   }
 
   Future<String?> _readStartTiming(int tap) async {

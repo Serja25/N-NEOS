@@ -9,6 +9,18 @@ import 'package:neos/features/vpn/data/vpn_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('QR preview only shows the protocol and endpoint', () {
+    const profile =
+        '[Interface]\nPrivateKey = hidden\n[Peer]\nEndpoint = example.org:51820';
+    expect(VPNService.profileLabel(profile), 'WG · example.org:51820');
+    expect(
+      VPNService.profileLabel('Endpoint = [::1]:28761'),
+      'WG · [::1]:28761',
+    );
+    expect(VPNService.profileLabel('Endpoint = hidden@host:80'), isNull);
+    expect(VPNService.profileLabel('Endpoint = host:65536'), isNull);
+    expect(VPNService.profileLabel(''), isNull);
+  });
   test(
     'pair once, fetch on reopening and keep the original QR profile',
     () async {
@@ -40,7 +52,10 @@ void main() {
               data = {'label': 'my phone'};
             } else {
               expect(request.headers['Authorization'], 'Bearer $token');
-              if (request.path == 'received') {
+              if (request.path == 'profiles/p1') {
+                expect(request.method, 'DELETE');
+                data = {'revoked': !active};
+              } else if (request.path == 'received') {
                 expect(request.data['ids'], ['p1']);
                 data = true;
               } else {
@@ -96,7 +111,14 @@ void main() {
       );
       await VPNService.importProfile(config, fromPanel: true);
       expect(await VPNService.savedQr(), original);
+      await expectLater(reopened.revoke('p1'), throwsFormatException);
+      expect(reopened.profiles, hasLength(1));
       active = false;
+      await reopened.revoke('p1');
+      expect(reopened.profiles, isEmpty);
+      expect(await VPNService.forgetRevoked(config), isTrue);
+      expect(await VPNService.getSavedServer(), isNull);
+      expect(await VPNService.savedQr(), original);
       await reopened.sync();
       expect(reopened.profiles, isEmpty);
       expect(requests.where((e) => e == 'pair'), hasLength(1));

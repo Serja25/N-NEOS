@@ -16,7 +16,12 @@ test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   const app=express();
   app.use(express.json());
   const admin=(req,res,next)=>req.get('authorization')==='Bearer admin'?next():res.sendStatus(401);
-  const api=installPhones(app,db,admin,()=>true,()=>({ownerName:'Test',ownerEmail:'test@example.org'}));
+  const removed=[];
+  let offline=true;
+  const api=installPhones(app,db,admin,()=>true,()=>({ownerName:'Test',ownerEmail:'test@example.org'}),undefined,null,{
+    managed:()=>true,busy:new Set(),recount:()=>{},
+    remove:async(server,p)=>{if(offline)throw Error('offline');removed.push([server.id,p.protocol,p.id]);}
+  });
   const listener=app.listen(0,'127.0.0.1');
   t.after(()=>{ listener.close(); db.close(); });
   await new Promise(resolve=>listener.once('listening',resolve));
@@ -72,7 +77,23 @@ test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   await ack(a);
   assert(api.status('p').received>0);
   await request('admin/phones/'+first.id,'admin',undefined,409,'DELETE');
-  db.exec("UPDATE wireguard_peers SET status='revoked'");
+  db.exec(`ALTER TABLE wireguard_peers ADD COLUMN revoked_at TEXT;
+    ALTER TABLE wireguard_peers ADD COLUMN source TEXT DEFAULT 'iphone';
+    ALTER TABLE wireguard_peers ADD COLUMN protocol TEXT DEFAULT 'wg';
+    ALTER TABLE wireguard_peers ADD COLUMN user_id TEXT DEFAULT 'u1';
+    ALTER TABLE wireguard_peers ADD COLUMN public_key TEXT;
+    UPDATE wireguard_peers SET public_key=(SELECT pub FROM phone_profiles WHERE peer=wireguard_peers.id);
+    UPDATE wireguard_peers SET protocol='awg' WHERE id='aw';`);
+  const revoke=(phone,id,status=200)=>request('v1/phones/profiles/'+id,phone.token,undefined,status,'DELETE');
+  await revoke(b,'aw',404);
+  await revoke(a,'aw',502);
+  assert.equal((await air(a)).length,2);
+  offline=false;
+  await revoke(a,'aw');
+  await revoke(a,'aw');
+  assert.deepEqual((await air(a)).map(p=>p.id),['p']);
+  await revoke(a,'p');
+  assert.deepEqual(removed,[['a','awg','aw'],['a','wg','p']]);
   assert.deepEqual((await list(a)).profiles,[]);
   await request('admin/phones/'+first.id,'admin',undefined,200,'DELETE');
   await request('v1/phones/profiles',a.token,undefined,401);

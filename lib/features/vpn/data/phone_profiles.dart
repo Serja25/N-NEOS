@@ -269,8 +269,9 @@ class PhoneProfiles extends ChangeNotifier {
     if (token == null ||
         Uri.parse(_api.options.baseUrl).scheme != 'https' ||
         size <= 0 ||
-        size > 250 * 1024 * 1024)
+        size > 250 * 1024 * 1024) {
       throw const FormatException();
+    }
     final dir = Directory(
       '${(await getTemporaryDirectory()).path}/neos-update',
     );
@@ -289,10 +290,11 @@ class PhoneProfiles extends ChangeNotifier {
         receiveTimeout: const Duration(minutes: 3),
       ),
       onReceiveProgress: (current, total) {
-        if (current > size || total > size)
+        if (current > size || total > size) {
           cancel.cancel();
-        else
+        } else {
           progress(current, size);
+        }
       },
     );
     if (await file.length() != size) throw const FormatException();
@@ -506,6 +508,34 @@ class PhoneProfiles extends ChangeNotifier {
       }
     }
     return null;
+  }
+
+  Future<void> revoke(String id) async {
+    final current = _vault;
+    if (busy || current == null || !profiles.any((p) => p['id'] == id)) {
+      throw StateError('Profile unavailable');
+    }
+    busy = true;
+    message = null;
+    notifyListeners();
+    try {
+      final response = await _api.delete(
+        'profiles/${Uri.encodeComponent(id)}',
+        options: Options(
+          headers: {'Authorization': 'Bearer ${current['token']}'},
+        ),
+      );
+      if (response.data['data']['revoked'] != true) {
+        throw const FormatException();
+      }
+      final kept = profiles.where((p) => p['id'] != id).toList();
+      final keys = Map<String, String>.from(current['keys'] as Map);
+      keys.remove(profiles.firstWhere((p) => p['id'] == id)['pub']);
+      await _save({...current, 'profiles': kept, 'keys': keys});
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
   }
 
   String configuration(Map<String, dynamic> p) {

@@ -624,6 +624,90 @@ class VPNService {
     VPNStatus.failed => 'failed',
   };
 
+  static Future<String?> selectedProfile() => _storage.read(key: _profileKey);
+
+  static bool matchesProfile(String? current, String candidate) {
+    if (current == null || current.isEmpty) return false;
+    if (current.trim() == candidate.trim()) return true;
+    if (current.startsWith(AwgProfile.prefix) !=
+        candidate.startsWith(AwgProfile.prefix)) {
+      return false;
+    }
+    try {
+      if (current.startsWith(AwgProfile.prefix)) {
+        final a = AwgProfile.readStandalone(current);
+        final b = AwgProfile.readStandalone(candidate);
+        return a['endpoint'] == b['endpoint'] &&
+            a['privateKey'] != null &&
+            a['privateKey'] == b['privateKey'] &&
+            a['serverPublicKey'] == b['serverPublicKey'];
+      }
+      final a = WireGuardConfig.parse(current);
+      final b = WireGuardConfig.parse(candidate);
+      return a.endpoint == b.endpoint &&
+          a.privateKey != null &&
+          a.privateKey == b.privateKey &&
+          a.serverPublicKey == b.serverPublicKey;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> forgetRevoked(String profile) async {
+    final selected = matchesProfile(await selectedProfile(), profile);
+    if (selected) {
+      await _storage.delete(key: _profileKey);
+      if (Platform.isIOS) {
+        try {
+          await _stopTunnel();
+        } catch (_) {
+          /* Already revoked on VPS. */
+        }
+      }
+    }
+    if (matchesProfile(await savedQr(), profile)) {
+      await _storage.delete(key: 'neos_saved_qr_v1');
+    }
+    return selected;
+  }
+
+  static Future<String?> preferredProtocol() async {
+    final mode = await protocolMode();
+    if (mode == 'missing') return null;
+    final chosen = mode == 'standalone'
+        ? (await standaloneOptions()).mode
+        : mode;
+    return chosen == 'awg'
+        ? 'AWG'
+        : chosen == 'auto'
+        ? 'WG / AWG'
+        : 'WG';
+  }
+
+  static String? profileCountry(String profile) {
+    try {
+      return _serverFromProfile(profile).country;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? profileLabel(String profile) {
+    try {
+      final endpoint = _serverFromProfile(profile).endpoint.trim();
+      if (!RegExp(r'^(?:[a-zA-Z0-9._-]+|\[[a-fA-F0-9:]+\]):[0-9]{1,5}$')
+          .hasMatch(endpoint)) {
+        return null;
+      }
+      final port = int.parse(endpoint.split(':').last);
+      if (port < 1 || port > 65535) return null;
+      final protocol = profile.startsWith(AwgProfile.prefix) ? 'AWG' : 'WG';
+      return '$protocol · $endpoint';
+    } catch (_) {
+      return null;
+    }
+  }
+
   static VPNServer _serverFromProfile(String profile) {
     String valueFor(String key) {
       final escapedKey = RegExp.escape(key);

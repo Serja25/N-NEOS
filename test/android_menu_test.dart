@@ -45,6 +45,11 @@ void main() {
 
     await start();
     expect(find.byType(MiniGames), findsOneWidget);
+    await tester.tap(find.byKey(const Key('server-picker')));
+    await waitPage();
+    expect(find.text('Выбор сервера'), findsOneWidget);
+    await tester.tap(find.byTooltip('Закрыть'));
+    await waitPage();
     await tester.tap(find.byKey(const Key('settings')));
     await waitPage();
     await press('Игровой режим');

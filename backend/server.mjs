@@ -851,7 +851,12 @@ function requireUser(req, res, next) {
   next();
 }
 
-const phones = installPhones(app, db, requireAdmin, allowOperation, parsePeerOwner, lookupCity, dataDirectory);
+const changingUsers=new Set();
+const phones = installPhones(app, db, requireAdmin, allowOperation, parsePeerOwner, lookupCity, dataDirectory, {
+  busy:changingUsers, managed:managedMobile, recount:recalculateUserDevices,
+  remove:(server,peer)=>issueMobile(server,peer.protocol==='awg'?'awg-remove':'wg-remove',
+    {pub:safePeerKey(peer.public_key),addr:peer.address,lan:peer.router_lan_subnet})
+});
 installSite({app,db,limit:allowOperation,keys:makeWireGuardClientKeys,address:peerAddress,
   managed:managedMobile,issue:(...args)=>issueMobile(...args),phones,owner:resolvePeerOwner,
   recount:recalculateUserDevices,activity:addActivity});
@@ -1517,7 +1522,6 @@ async function directorySnapshot() {
   try {return await polling;} finally {polling=null;}
 }
 
-const changingUsers=new Set();
 function ownedProfiles(uid){
   return db.prepare('SELECT * FROM wireguard_peers WHERE user_id=? ORDER BY id').all(uid);
 }
