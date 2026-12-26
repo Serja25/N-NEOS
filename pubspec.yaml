@@ -93,6 +93,12 @@ dev_dependencies:
   injectable_generator: ^3.1.4
   flutter_gen_runner: ^5.15.1
 
+# Flags are loaded by ISO code. DO, IN and IS are Dart keywords.
+flutter_gen:
+  assets:
+    exclude:
+      - assets/flags/**
+
 flutter:
   uses-material-design: true
   generate: true
