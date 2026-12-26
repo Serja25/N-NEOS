@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import '../../data/country_names.dart';
 
 import 'package:flutter/foundation.dart'
@@ -70,7 +72,6 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          backgroundColor: const Color(0xff17171b),
           title: Text(
             tr('Обновление приложения', 'App update'),
             style: const TextStyle(color: Colors.white),
@@ -157,11 +158,13 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     final result = await showModalBottomSheet<Object>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xff101728),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: const Color(0x42030812),
+      builder: (_) => ServerPicker(
+        _inbox,
+        onRemove: (request, report) => _removeProfile(request, report: report),
       ),
-      builder: (_) => ServerPicker(_inbox),
     );
     if (!mounted) return;
     if (result == ProfileAction.manage) return _openProfiles();
@@ -169,7 +172,10 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   }
 
   bool _removing = false;
-  Future<void> _removeProfile(Object request) async {
+  Future<void> _removeProfile(
+    Object request, {
+    ValueChanged<String>? report,
+  }) async {
     if (_removing) return;
     final bloc = context.read<VPNBloc>();
     final messenger = ScaffoldMessenger.of(context);
@@ -203,8 +209,8 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
             if (stop) tr('VPN будет отключён.', 'VPN will disconnect.'),
             if (panel != null)
               tr(
-                'Панель отзовёт доступ только для этого профиля. Другие устройства сохранят доступ.',
-                'The panel will revoke this profile only. Other devices keep access.',
+                'Профиль будет удалён с телефона. Если узел выключен, панель повторит отзыв после его включения.',
+                'The profile will be removed from this phone. The panel will retry revocation when the server is online.',
               )
             else
               tr(
@@ -233,7 +239,12 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     if (!mounted || confirmed != true || _removing) return;
     _removing = true;
     var revoked = false;
+    var queued = false;
     void message(String text) {
+      if (report != null) {
+        report(text);
+        return;
+      }
       if (mounted) messenger.showSnackBar(SnackBar(content: Text(text)));
     }
 
@@ -245,7 +256,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         }
       }
       if (panel != null) {
-        await _inbox.revoke(panel['id'] as String);
+        queued = await _inbox.revoke(panel['id'] as String);
         revoked = true;
       }
       final cleared = config != null && await VPNService.forgetRevoked(config);
@@ -255,24 +266,26 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       message(
         panel == null
             ? tr('Профиль удалён с телефона', 'Profile removed from phone')
+            : queued
+            ? tr(
+                'Профиль удалён с телефона. Отзыв на узле ожидает подтверждения.',
+                'Removed from phone. Server revocation pending.',
+              )
             : tr('Доступ отозван', 'Access revoked'),
       );
-    } catch (_) {
+    } catch (error) {
       message(
         revoked
             ? tr(
-                'Доступ отозван. Обновите список.',
-                'Access revoked. Refresh the list.',
+                'Запрос принят. Обновите список.',
+                'Request accepted. Refresh the list.',
               )
             : panel == null
             ? tr(
                 'Не удалось удалить локальный профиль.',
                 'Could not remove local profile.',
               )
-            : tr(
-                'Панель не подтвердила отзыв. Проверьте связь с сервером и повторите.',
-                'Revocation not confirmed. Check server connectivity and retry.',
-              ),
+            : PhoneProfiles.revokeError(error),
       );
     } finally {
       _removing = false;
@@ -1146,113 +1159,120 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
               : server?.countryName.trim() ?? '');
     final endpoint = server?.endpoint.trim() ?? '';
     final endpointHost = Uri.tryParse('vpn://$endpoint')?.host ?? '';
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 500),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: statusColor.withValues(alpha: 0.5),
-          width: 1.5,
-        ),
-        gradient: LinearGradient(
-          colors: [statusColor.withValues(alpha: 0.1), Colors.transparent],
-        ),
-        boxShadow: [
-          if (isOnline)
-            BoxShadow(
-              color: neos.iceBlue.withValues(alpha: 0.25),
-              blurRadius: 25,
-              spreadRadius: 3,
+    final radius = BorderRadius.circular(24);
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(color: const Color(0x50ffffff), width: .8),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0x80485870), Color(0x9910182a)],
             ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (server != null) ...[
-            ServerFlag(countryCode),
-            const SizedBox(width: 9),
-          ],
-          // Пульсирующая точка статуса
-          AnimatedBuilder(
-            animation: _pulseController,
-            builder: (_, __) => Container(
-              width: 10,
-              height: 10,
-              margin: const EdgeInsets.only(right: 10),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: statusColor,
-                boxShadow: [
-                  BoxShadow(
-                    color: statusColor.withValues(
-                      alpha: 0.8 * _pulseController.value,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  ServerFlag(server == null ? null : countryCode),
+                  Positioned(
+                    right: -4,
+                    bottom: -4,
+                    child: Container(
+                      width: 12,
+                      height: 12,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: statusColor,
+                        border: Border.all(
+                          width: 2,
+                          color: const Color(0xff223044),
+                        ),
+                      ),
                     ),
-                    blurRadius: 14,
-                    spreadRadius: 5,
                   ),
                 ],
               ),
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (server != null)
-                Text(
-                  countryCode.isEmpty && countryName.isEmpty
-                      ? tr('СТРАНА НЕИЗВЕСТНА', 'COUNTRY UNKNOWN')
-                      : [
-                          countryName,
-                          countryCode,
-                        ].where((value) => value.isNotEmpty).join(' · '),
-                  style: TextStyle(color: neos.coldSilver, fontSize: 11),
-                ),
-              FutureBuilder<String?>(
-                future: _preferred,
-                builder: (context, pref) {
-                  final live = state.activeProtocol?.toUpperCase();
-                  final mode = isOnline
-                      ? (live == 'WG' || live == 'AWG' ? live : null)
-                      : server == null
-                      ? null
-                      : pref.data ??
-                            (server.name.startsWith('AWG ·') ? 'AWG' : 'WG');
-                  return Text(
-                    mode == null ? statusText : '$mode · $statusText',
-                    style: TextStyle(
-                      color: statusColor,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.8,
-                      fontFamily: 'JetBrainsMono',
+              const SizedBox(width: 13),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (server != null)
+                    Text(
+                      countryCode.isEmpty && countryName.isEmpty
+                          ? tr('СТРАНА НЕИЗВЕСТНА', 'COUNTRY UNKNOWN')
+                          : [
+                              countryName,
+                              countryCode,
+                            ].where((value) => value.isNotEmpty).join(' · '),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  );
-                },
+                  FutureBuilder<String?>(
+                    future: _preferred,
+                    builder: (context, pref) {
+                      final live = state.activeProtocol?.toUpperCase();
+                      final mode = isOnline
+                          ? (live == 'WG' || live == 'AWG' ? live : null)
+                          : server == null
+                          ? null
+                          : pref.data ??
+                                (server.name.startsWith('AWG ·')
+                                    ? 'AWG'
+                                    : 'WG');
+                      return Text(
+                        mode == null ? statusText : '$mode · $statusText',
+                        style: TextStyle(
+                          color: statusColor,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: .45,
+                        ),
+                      );
+                    },
+                  ),
+                  Text(
+                    endpointHost.isEmpty
+                        ? statusSubtext
+                        : InternetAddress.tryParse(endpointHost) != null
+                        ? tr(
+                            'IP сервера: $endpointHost',
+                            'Server IP: $endpointHost',
+                          )
+                        : tr('Сервер: $endpointHost', 'Server: $endpointHost'),
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: 10,
+                      letterSpacing: .1,
+                    ),
+                  ),
+                ],
               ),
-              Text(
-                endpointHost.isEmpty
-                    ? statusSubtext
-                    : InternetAddress.tryParse(endpointHost) != null
-                    ? tr(
-                        'IP сервера: $endpointHost',
-                        'Server IP: $endpointHost',
-                      )
-                    : tr('Сервер: $endpointHost', 'Server: $endpointHost'),
-                style: TextStyle(
-                  color: neos.coldSilverMuted,
-                  fontSize: 8,
-                  letterSpacing: 0.8,
-                  fontFamily: 'JetBrainsMono',
+              const SizedBox(width: 8),
+              const CircleAvatar(
+                radius: 13,
+                backgroundColor: Color(0x21ffffff),
+                child: Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: Colors.white,
+                  size: 20,
                 ),
               ),
             ],
           ),
-          const SizedBox(width: 8),
-          Icon(Icons.expand_more, color: neos.coldSilver, size: 20),
-        ],
+        ),
       ),
     );
   }

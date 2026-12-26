@@ -271,6 +271,7 @@ function presenceLabel(peer) {
   return peer.status==='active' ? `<span class="vpn-user-state ${online?'recent':'quiet'}">${label}</span>` : '';
 }
 function deliveryLabel(peer) {
+  if (peer.revocation_queued && peer.status==='active') return '<span class="delivery-status">Ожидает отзыва · профиль снят с выдачи, узел ещё не подтвердил отключение</span>';
   if (peer.source === 'iphone' && peer.status === 'revoked') return '<span class="delivery-status">Доступ отозван · профиль недоступен на телефоне</span>';
   if (peer.source !== 'iphone' || peer.status !== 'active' || !peer.phone_assigned) return '';
   const time = peer.phone_received;
@@ -871,9 +872,15 @@ document.querySelector('#servers-table').addEventListener('click', async (event)
   if (!button) return;
   if (liveMode) {
     try {
-      await apiRequest(`/admin/servers/${encodeURIComponent(button.dataset.id)}`, { method: 'DELETE' });
+      const node=state.servers.find(s=>s.id===button.dataset.id);
+      if(!node)return;
+      const target=node.ssh_host||node.endpoint;
+      const value=prompt(`Полностью удалить ${node.name} из панели? Все профили этого узла будут удалены для всех устройств. Настройки на самом VPS останутся. Для подтверждения введите ${target}`);
+      if(value===null)return;
+      if(value.trim()!==target)return showToast('Адрес не совпадает. Сервер сохранён.');
+      const result=await apiRequest('/admin/servers/'+encodeURIComponent(node.id)+'/retire',{method:'POST',body:{action:'retire',confirm:value.trim()}});
       await loadLiveData();
-      showToast('Запись удалена из API. WireGuard не затронут.');
+      showToast(result.keyCleanupRequired?'Узел удалён. Проверьте удаление ключа управления.':`Узел удалён из панели. Удалено профилей: ${result.profiles}.`);
     } catch (error) {
       showToast(error.message || 'Не удалось удалить сервер.');
     }
@@ -998,10 +1005,11 @@ async function refreshDeviceList() {
     const ownerAction = peer.status === 'active' && !peer.user_email
       ? `<button class="text-action assign-peer-owner" type="button" data-id="${escapeHtml(peer.id)}">Назначить владельца</button>`
       : '';
-    const revokeAction = peer.status === 'active' || (peer.protocol === 'awg' && peer.status === 'pending')
+    const queued = peer.status === 'active' && peer.delivery?.queued;
+    const revokeAction = queued ? '<span class="device-revoked">ОЖИДАЕТ ОТЗЫВА</span>' : peer.status === 'active' || (peer.protocol === 'awg' && peer.status === 'pending')
       ? `<button class="text-action revoke-device" type="button" data-id="${escapeHtml(peer.id)}">Отозвать</button>`
       : '<span class="device-revoked">ОТОЗВАНО</span>';
-    const profileKind = peer.source === 'iphone' ? (peer.protocol === 'awg' ? 'НЕОСЬ · AWG · ' : 'НЕОСЬ · WG · ') + escapeHtml(peer.delivery?.label || 'iPhone') + (peer.status === 'active' ? (peer.delivery?.received ? ' · получен' : ' · ожидает получения') : '') : peer.protocol === 'awg' ? (peer.device_type === 'router' ? 'Keenetic · AmneziaWG' : 'QR · AmneziaWG') : peer.device_type === 'router' ? 'Keenetic · WireGuard' : peer.source === 'qr' ? 'QR-профиль' : 'профиль';
+    const profileKind = peer.source === 'iphone' ? (peer.protocol === 'awg' ? 'НЕОСЬ · AWG · ' : 'НЕОСЬ · WG · ') + escapeHtml(peer.delivery?.label || 'iPhone') + (peer.status === 'active' ? (queued ? ' · снят с выдачи' : peer.delivery?.received ? ' · получен' : ' · ожидает получения') : '') : peer.protocol === 'awg' ? (peer.device_type === 'router' ? 'Keenetic · AmneziaWG' : 'QR · AmneziaWG') : peer.device_type === 'router' ? 'Keenetic · WireGuard' : peer.source === 'qr' ? 'QR-профиль' : 'профиль';
     return `<div class="device-row"><div><strong>${escapeHtml(peer.name)}</strong><small>${escapeHtml(peer.address)} · ${profileKind} · ${peer.status === 'active' ? 'активен' : peer.status === 'pending' ? 'создание не завершено' : 'отозван'}</small><small class="peer-owner">${escapeHtml(ownerLine)}</small><small class="peer-connection ${peer.connection_state === 'recent' ? 'is-connected' : ''}">${escapeHtml(stateLabel[peer.connection_state] || stateLabel.unknown)}${escapeHtml(handshakeTime)}</small></div><div class="device-row-actions">${ownerAction}${revokeAction}</div></div>`;
   }).join('') : '<div class="device-empty">Профилей пока нет. Создайте первое устройство выше.</div>';
 }
@@ -1099,9 +1107,12 @@ document.querySelector('#device-list').addEventListener('click', (event) => {
   }
   const button = event.target.closest('.revoke-device');
   if (!button || !activeDeviceServer) return;
-  revokingPeer = { id: button.dataset.id, serverId: activeDeviceServer.id };
+  const peer = listedPeers.find(p=>p.id===button.dataset.id);
+  revokingPeer = { id: button.dataset.id, serverId: activeDeviceServer.id,
+    defer: activeDeviceServer.automaticIssue===true && peer?.source==='iphone' && !!peer.delivery && peer.status==='active' };
   const row = button.closest('.device-row');
   document.querySelector('#revoke-device-name').textContent = `Устройство «${row?.querySelector('strong')?.textContent || 'без названия'}» будет отключено.`;
+  if (revokingPeer.defer) document.querySelector('#revoke-device-name').textContent += ' Профиль исчезнет из выдачи сразу. Если узел недоступен, панель автоматически повторит отзыв после его включения.';
   document.querySelector('#revoke-device-form').reset();
   issuePassword(document.querySelector('#revoke-device-form'),activeDeviceServer);
   document.querySelector('#revoke-device-dialog').showModal();
@@ -1137,11 +1148,13 @@ document.querySelector('#revoke-device-form').addEventListener('submit', async (
   const body = form.elements.password.disabled ? {} : { password: form.elements.password.value };
   button.disabled = true;
   try {
-    await apiRequest(`/admin/servers/${encodeURIComponent(revokingPeer.serverId)}/peers/${encodeURIComponent(revokingPeer.id)}`, { method: 'DELETE', body });
+    const result = revokingPeer.defer
+      ? await apiRequest('/admin/phones/revocations/'+encodeURIComponent(revokingPeer.id),{method:'POST',body:{serverId:revokingPeer.serverId}})
+      : await apiRequest(`/admin/servers/${encodeURIComponent(revokingPeer.serverId)}/peers/${encodeURIComponent(revokingPeer.id)}`, { method: 'DELETE', body });
     document.querySelector('#revoke-device-dialog').close();
     await refreshDeviceList();
     await loadLiveData();
-    showToast('Доступ устройства отозван.');
+    showToast(result?.queued ? 'Профиль снят с выдачи. Ожидается подтверждение от сервера.' : 'Доступ устройства отозван.');
   } catch (error) {
     showToast(error.message || 'Не удалось отозвать устройство.');
   } finally {

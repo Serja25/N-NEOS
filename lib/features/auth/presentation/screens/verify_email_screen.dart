@@ -10,10 +10,7 @@ import '../bloc/auth_bloc.dart';
 class VerifyEmailScreen extends StatefulWidget {
   final String email;
 
-  const VerifyEmailScreen({
-    super.key,
-    required this.email,
-  });
+  const VerifyEmailScreen({super.key, required this.email});
 
   @override
   State<VerifyEmailScreen> createState() => _VerifyEmailScreenState();
@@ -45,9 +42,9 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
 
   void _onVerifyPressed() {
     if (_formKey.currentState?.validate() ?? false) {
-      context.read<AuthBloc>().add(AuthVerifyEmail(
-            code: _codeController.text.trim(),
-          ));
+      context.read<AuthBloc>().add(
+        AuthVerifyEmail(code: _codeController.text.trim()),
+      );
     }
   }
 
@@ -58,15 +55,12 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
       // TODO: Implement resend verification email
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Код отправлен повторно',
-            style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.voidBlack),
+          content: Text('Код отправлен повторно'),
+          backgroundColor: Color.alphaBlend(
+            neos.successGreen.withValues(alpha: .21),
+            const Color(0xef202430),
           ),
-          backgroundColor: neos.successGreen,
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(neos.radiusLg),
-          ),
         ),
       );
     }
@@ -83,31 +77,21 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
           if (state.verificationStatus == VerificationStatus.success) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  'Email успешно верифицирован',
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.voidBlack),
+                content: Text('Email успешно верифицирован'),
+                backgroundColor: Color.alphaBlend(
+                  neos.successGreen.withValues(alpha: .21),
+                  const Color(0xef202430),
                 ),
-                backgroundColor: neos.successGreen,
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                ),
               ),
             );
             context.go('/home');
-          } else if (state.error != null && state.verificationStatus == VerificationStatus.failure) {
+          } else if (state.error != null &&
+              state.verificationStatus == VerificationStatus.failure) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  state.error!,
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.coldSilver),
-                ),
-                backgroundColor: neos.graphite800,
+                content: Text(state.error!),
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                  side: BorderSide(color: neos.signalRed.withValues(alpha: 0.3)),
-                ),
               ),
             );
           }
@@ -234,7 +218,9 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
         TextButton(
           onPressed: _resendCountdown > 0 ? null : _onResendPressed,
           style: TextButton.styleFrom(
-            foregroundColor: _resendCountdown > 0 ? neos.coldSilverMuted : neos.iceBlue,
+            foregroundColor: _resendCountdown > 0
+                ? neos.coldSilverMuted
+                : neos.iceBlue,
             textStyle: TextStyle(
               fontFamily: 'SpaceGrotesk',
               fontSize: 14,

@@ -33,10 +33,14 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
 
   void _onSubscribePressed(SubscriptionPlan plan) {
     if (_selectedPlanId == plan.id) {
-      context.read<SubscriptionBloc>().add(SubscriptionCreate(
-            planId: plan.id,
-            promoCode: _promoController.text.trim().isEmpty ? null : _promoController.text.trim(),
-          ));
+      context.read<SubscriptionBloc>().add(
+        SubscriptionCreate(
+          planId: plan.id,
+          promoCode: _promoController.text.trim().isEmpty
+              ? null
+              : _promoController.text.trim(),
+        ),
+      );
     } else {
       setState(() {
         _selectedPlanId = plan.id;
@@ -66,30 +70,20 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           if (state.createStatus == CreateStatus.success) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  'Подписка успешно оформлена',
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.voidBlack),
+                content: Text('Подписка успешно оформлена'),
+                backgroundColor: Color.alphaBlend(
+                  neos.successGreen.withValues(alpha: .21),
+                  const Color(0xef202430),
                 ),
-                backgroundColor: neos.successGreen,
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                ),
               ),
             );
-          } else if (state.error != null && state.createStatus == CreateStatus.failure) {
+          } else if (state.error != null &&
+              state.createStatus == CreateStatus.failure) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  state.error!,
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.coldSilver),
-                ),
-                backgroundColor: neos.graphite800,
+                content: Text(state.error!),
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                  side: BorderSide(color: neos.signalRed.withValues(alpha: 0.3)),
-                ),
               ),
             );
           }
@@ -99,28 +93,20 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               SnackBar(
                 content: Text(
                   'Промо-код применен: ${state.promoCode!.description}',
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.voidBlack),
                 ),
-                backgroundColor: neos.successGreen,
+                backgroundColor: Color.alphaBlend(
+                  neos.successGreen.withValues(alpha: .21),
+                  const Color(0xef202430),
+                ),
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                ),
               ),
             );
-          } else if (state.error != null && state.promoStatus == PromoStatus.failure) {
+          } else if (state.error != null &&
+              state.promoStatus == PromoStatus.failure) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  state.error!,
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.coldSilver),
-                ),
-                backgroundColor: neos.graphite800,
+                content: Text(state.error!),
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                  side: BorderSide(color: neos.signalRed.withValues(alpha: 0.3)),
-                ),
               ),
             );
           }
@@ -223,10 +209,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   }
 
   Widget _buildSubscriptionCard(
-      UserSubscription subscription,
-      SubscriptionState state,
-      NeosTheme neos,
-      ) {
+    UserSubscription subscription,
+    SubscriptionState state,
+    NeosTheme neos,
+  ) {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -239,7 +225,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(neos.radiusXl),
-        border: Border.all(color: neos.electricPurple.withValues(alpha: 0.3), width: 1.5),
+        border: Border.all(
+          color: neos.electricPurple.withValues(alpha: 0.3),
+          width: 1.5,
+        ),
         boxShadow: neos.glowPurple,
       ),
       child: Column(
@@ -328,7 +317,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               ),
               const Spacer(),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: subscription.autoRenew
                       ? neos.successGreen.withValues(alpha: 0.15)
@@ -336,12 +328,16 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   borderRadius: BorderRadius.circular(neos.radiusFull),
                 ),
                 child: Text(
-                  subscription.autoRenew ? 'АВТОПРОДЛЕНИЕ ВКЛ' : 'АВТОПРОДЛЕНИЕ ВЫКЛ',
+                  subscription.autoRenew
+                      ? 'АВТОПРОДЛЕНИЕ ВКЛ'
+                      : 'АВТОПРОДЛЕНИЕ ВЫКЛ',
                   style: TextStyle(
                     fontFamily: 'JetBrainsMono',
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
-                    color: subscription.autoRenew ? neos.successGreen : neos.coldSilverMuted,
+                    color: subscription.autoRenew
+                        ? neos.successGreen
+                        : neos.coldSilverMuted,
                     letterSpacing: 0.5,
                   ),
                 ),
@@ -393,14 +389,18 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               ),
               const SizedBox(width: 12),
               NeosPrimaryButton(
-                text: state.promoStatus == PromoStatus.loading ? '...' : 'ПРИМЕНИТЬ',
+                text: state.promoStatus == PromoStatus.loading
+                    ? '...'
+                    : 'ПРИМЕНИТЬ',
                 isLoading: state.promoStatus == PromoStatus.loading,
                 isFullWidth: false,
                 onPressed: () {
                   if (_promoController.text.trim().isNotEmpty) {
-                    context.read<SubscriptionBloc>().add(SubscriptionValidatePromo(
-                          code: _promoController.text.trim(),
-                        ));
+                    context.read<SubscriptionBloc>().add(
+                      SubscriptionValidatePromo(
+                        code: _promoController.text.trim(),
+                      ),
+                    );
                   }
                 },
                 height: 56,
@@ -415,7 +415,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               decoration: BoxDecoration(
                 color: neos.successGreen.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(neos.radiusLg),
-                border: Border.all(color: neos.successGreen.withValues(alpha: 0.3)),
+                border: Border.all(
+                  color: neos.successGreen.withValues(alpha: 0.3),
+                ),
               ),
               child: Row(
                 children: [
@@ -438,7 +440,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   NeosTextButton(
                     text: 'УБРАТЬ',
                     onPressed: () {
-                      context.read<SubscriptionBloc>().add(const SubscriptionClearPromo());
+                      context.read<SubscriptionBloc>().add(
+                        const SubscriptionClearPromo(),
+                      );
                       _promoController.clear();
                     },
                     color: neos.signalRed,
@@ -467,11 +471,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       return Center(
         child: Column(
           children: [
-            Icon(
-              Icons.error_outline_rounded,
-              size: 48,
-              color: neos.signalRed,
-            ),
+            Icon(Icons.error_outline_rounded, size: 48, color: neos.signalRed),
             const SizedBox(height: 16),
             Text(
               'ОШИБКА ЗАГРУЗКИ ПЛАНОВ',
@@ -494,7 +494,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             const SizedBox(height: 16),
             NeosSecondaryButton(
               text: 'ПОВТОРИТЬ',
-              onPressed: () => context.read<SubscriptionBloc>().add(const SubscriptionLoadPlans()),
+              onPressed: () => context.read<SubscriptionBloc>().add(
+                const SubscriptionLoadPlans(),
+              ),
               isFullWidth: false,
             ),
           ],
@@ -521,7 +523,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     );
   }
 
-  Widget _buildPlanCard(SubscriptionPlan plan, SubscriptionState state, NeosTheme neos) {
+  Widget _buildPlanCard(
+    SubscriptionPlan plan,
+    SubscriptionState state,
+    NeosTheme neos,
+  ) {
     final isSelected = _selectedPlanId == plan.id;
     final isCurrentPlan = state.currentSubscription?.plan.id == plan.id;
 
@@ -553,7 +559,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               children: [
                 if (plan.isPopular)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       gradient: neos.gradientPurple,
                       borderRadius: BorderRadius.circular(neos.radiusFull),
@@ -571,7 +580,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   ),
                 if (isCurrentPlan)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       gradient: neos.gradientBlue,
                       borderRadius: BorderRadius.circular(neos.radiusFull),
@@ -653,13 +665,17 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: plan.features.map((feature) => _buildFeatureChip(feature, neos)).toList(),
+              children: plan.features
+                  .map((feature) => _buildFeatureChip(feature, neos))
+                  .toList(),
             ),
             const SizedBox(height: 20),
             _buildPlanButton(
               isCurrentPlan: isCurrentPlan,
               isSelected: isSelected,
-              isLoading: state.createStatus == CreateStatus.loading && _selectedPlanId == plan.id,
+              isLoading:
+                  state.createStatus == CreateStatus.loading &&
+                  _selectedPlanId == plan.id,
               onPressed: isCurrentPlan ? null : () => _onSubscribePressed(plan),
               neos: neos,
             ),
@@ -706,11 +722,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.check_rounded,
-            size: 13,
-            color: neos.successGreen,
-          ),
+          Icon(Icons.check_rounded, size: 13, color: neos.successGreen),
           const SizedBox(width: 6),
           Text(
             feature,

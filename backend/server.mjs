@@ -1,6 +1,6 @@
 import {installSite} from './provision/site.mjs';
 import {awgScript,parseAwg,awgProfile} from './provision/awg.mjs';
-import {installPhones} from './provision/phones.mjs';
+import {installPhones,retireServer} from './provision/phones.mjs';
 import {lookupCity} from './provision/activation-city.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -1459,6 +1459,17 @@ app.patch('/api/admin/servers/:id', requireAdmin, (req, res) => {
   }
 });
 
+app.post('/api/admin/servers/:id/retire', requireAdmin, (req,res)=>{
+  const id=req.params.id;
+  if(req.body?.action!=='retire')return reject(res,400,'Подтвердите удаление узла.');
+  try {
+    const data=retireServer(db,id,req.body.confirm,controlPath(id));
+    res.json({data});
+  } catch {
+    return reject(res,409,'Не удалось удалить узел. Проверьте адрес и обновите список.');
+  }
+});
+
 app.delete('/api/admin/servers/:id', requireAdmin, (req, res) => {
   const server = db.prepare('SELECT id, name FROM servers WHERE id = ?').get(req.params.id);
   if (!server) return reject(res, 404, 'Сервер не найден.');
@@ -1621,6 +1632,7 @@ app.get('/api/admin/users', requireAdmin, async (req, res) => {
   const profiles = db.prepare(`SELECT w.id,w.user_id,w.name,w.server_id,s.name AS server_name,
       w.protocol,w.device_type,w.source,w.address,w.status,w.created_at,w.last_handshake_at,
       p.received AS phone_received, p.peer IS NOT NULL AS phone_assigned,
+      EXISTS(SELECT 1 FROM phone_revocations q WHERE q.peer=w.id) AS revocation_queued,
       c.peer IS NOT NULL AND c.scanned_at IS NULL AS can_claim
     FROM wireguard_peers w LEFT JOIN servers s ON s.id=w.server_id
     LEFT JOIN phone_qr_claims c ON c.peer=w.id

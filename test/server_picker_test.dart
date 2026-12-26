@@ -50,7 +50,16 @@ void main() {
                 action = await showModalBottomSheet<Object>(
                   context: ctx,
                   isScrollControlled: true,
-                  builder: (_) => ServerPicker(PhoneProfiles()),
+                  builder: (_) => ServerPicker(
+                    PhoneProfiles(),
+                    onRemove: (request, report) async {
+                      action = request;
+                      await VPNService.forgetRevoked(
+                        (request as RemoveLocal).profile,
+                      );
+                      report("Removed");
+                    },
+                  ),
                 );
               },
               child: const Text('open'),
@@ -64,10 +73,10 @@ void main() {
     expect(find.byIcon(Icons.delete_outline), findsOneWidget);
     await tester.tap(find.byIcon(Icons.delete_outline));
     await tester.pumpAndSettle();
-    expect(
-      await VPNService.forgetRevoked((action as RemoveLocal).profile),
-      isTrue,
-    );
+    expect(action, isA<RemoveLocal>());
+    expect(find.byType(ServerPicker), findsOneWidget);
+    expect(find.text('Removed'), findsOneWidget);
+    expect(find.byIcon(Icons.delete_outline), findsNothing);
     expect(await VPNService.selectedProfile(), isNull);
     expect(await VPNService.savedQr(), isNull);
     await VPNService.importProfile(qr, fromPanel: true);
@@ -112,7 +121,12 @@ void main() {
                   result = await showModalBottomSheet<Object>(
                     context: context,
                     isScrollControlled: true,
-                    builder: (_) => ServerPicker(phone),
+                    builder: (_) => ServerPicker(
+                      phone,
+                      onRemove: (request, report) async {
+                        result = request;
+                      },
+                    ),
                   );
                 },
                 child: const Text('open'),
@@ -146,6 +160,7 @@ void main() {
       await open();
       await tester.tap(find.byIcon(Icons.delete_outline));
       await tester.pumpAndSettle();
+      expect(find.byType(ServerPicker), findsOneWidget);
       expect((result as RevokeProfile).profile['id'], 'one');
       expect(phone.profiles, hasLength(1));
     },

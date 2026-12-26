@@ -422,13 +422,26 @@ class PhoneProfiles extends ChangeNotifier {
       final extra = available < 4
           ? await _newKeys(8 - available)
           : <String, String>{};
+      final keys = Map<String, String>.from(current['keys'] as Map);
+      final removed = <String>{};
+      for (final field in ['withdrawn', 'pendingRevocations']) {
+        final ids = response.data['data'][field];
+        if (ids is List) removed.addAll(ids.whereType<String>());
+      }
+      final retainedKeys = received.map((p) => p['pub']).toSet();
+      for (final previous in profiles) {
+        if (removed.contains(previous['id']) &&
+            !retainedKeys.contains(previous['pub'])) {
+          keys.remove(previous['pub']);
+        }
+      }
       await _save({
         ...current,
         if (response.data['data']['email'] is String)
           'email': response.data['data']['email'],
         if (response.data['data']['device'] is String)
           'device': response.data['data']['device'],
-        'keys': {...Map<String, String>.from(current['keys'] as Map), ...extra},
+        'keys': {...keys, ...extra},
         'profiles': received,
       });
       final added = received.where((p) => !oldIds.contains(p['id'])).length;
@@ -546,7 +559,37 @@ class PhoneProfiles extends ChangeNotifier {
     return null;
   }
 
-  Future<void> revoke(String id) async {
+  static String revokeError(Object error) {
+    final status = error is DioException ? error.response?.statusCode : null;
+    return switch (status) {
+      401 => tr(
+        'Привязка телефона отключена. Проверьте раздел «Веб-панель».',
+        'Device unlinked. Check Web panel settings.',
+      ),
+      404 => tr(
+        'Панель не нашла профиль этого телефона. Обновите список.',
+        'Profile not found for this device. Refresh the list.',
+      ),
+      409 => tr(
+        'Отзыв сейчас недоступен. Проверьте управление узлом в панели или повторите позже.',
+        'Revocation unavailable. Check node management or retry later.',
+      ),
+      429 => tr(
+        'Слишком много попыток. Повторите через минуту.',
+        'Too many attempts. Retry in a minute.',
+      ),
+      502 => tr(
+        'Панель получила запрос, но не подтвердила отзыв на VPN-сервере. Профиль сохранён.',
+        'The panel received the request but could not confirm VPN revocation. Profile kept.',
+      ),
+      _ => tr(
+        'Нет подтверждения от панели. Обновите список профилей и повторите.',
+        'No confirmation from the panel. Refresh profiles and retry.',
+      ),
+    };
+  }
+
+  Future<bool> revoke(String id) async {
     await _syncing;
     final current = _vault;
     if (busy || current == null || !profiles.any((p) => p['id'] == id)) {
@@ -562,13 +605,19 @@ class PhoneProfiles extends ChangeNotifier {
           headers: {'Authorization': 'Bearer ${current['token']}'},
         ),
       );
-      if (response.data['data']['revoked'] != true) {
+      final result = response.data['data'];
+      final queued =
+          response.statusCode == 202 &&
+          result['queued'] == true &&
+          result['revoked'] == false;
+      if (!queued && result['revoked'] != true) {
         throw const FormatException();
       }
       final kept = profiles.where((p) => p['id'] != id).toList();
       final keys = Map<String, String>.from(current['keys'] as Map);
       keys.remove(profiles.firstWhere((p) => p['id'] == id)['pub']);
       await _save({...current, 'profiles': kept, 'keys': keys});
+      return queued;
     } finally {
       busy = false;
       notifyListeners();

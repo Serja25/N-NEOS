@@ -27,12 +27,20 @@ class NeosTheme {
 
   // Accents
   static Color get _electricPurple => palettes[palette].$3;
-  static Color get _electricPurpleDim => palette == 0 ? const Color(0xFF9D3AE8) : Color.lerp(_electricPurple, Colors.black, .24)!;
-  static Color get _electricPurpleGlow => palette == 0 ? const Color(0xFFC970FF) : Color.lerp(_electricPurple, Colors.white, .26)!;
+  static Color get _electricPurpleDim => palette == 0
+      ? const Color(0xFF9D3AE8)
+      : Color.lerp(_electricPurple, Colors.black, .24)!;
+  static Color get _electricPurpleGlow => palette == 0
+      ? const Color(0xFFC970FF)
+      : Color.lerp(_electricPurple, Colors.white, .26)!;
 
   static Color get _iceBlue => palettes[palette].$4;
-  static Color get _iceBlueDim => palette == 0 ? const Color(0xFF00A8CC) : Color.lerp(_iceBlue, Colors.black, .24)!;
-  static Color get _iceBlueGlow => palette == 0 ? const Color(0xFF4DE4FF) : Color.lerp(_iceBlue, Colors.white, .26)!;
+  static Color get _iceBlueDim => palette == 0
+      ? const Color(0xFF00A8CC)
+      : Color.lerp(_iceBlue, Colors.black, .24)!;
+  static Color get _iceBlueGlow => palette == 0
+      ? const Color(0xFF4DE4FF)
+      : Color.lerp(_iceBlue, Colors.white, .26)!;
 
   static const Color _coldSilver = Color(0xFFE8E8E8);
   static const Color _coldSilverDim = Color(0xFFB8B8B8);
@@ -61,8 +69,7 @@ class NeosTheme {
   Color get graphite500 => _graphite500;
   Color get graphite400 => _graphite400;
 
-  Color get electricPurple =>
-      _electricPurple;
+  Color get electricPurple => _electricPurple;
   Color get electricPurpleDim => _electricPurpleDim;
   Color get electricPurpleGlow => _electricPurpleGlow;
 
@@ -93,8 +100,7 @@ class NeosTheme {
   static Color get sGraphite600 => _graphite600;
   static Color get sGraphite500 => _graphite500;
   static Color get sGraphite400 => _graphite400;
-  static Color get sElectricPurple =>
-      _electricPurple;
+  static Color get sElectricPurple => _electricPurple;
   static Color get sElectricPurpleDim => _electricPurpleDim;
   static Color get sElectricPurpleGlow => _electricPurpleGlow;
   static Color get sIceBlue => _iceBlue;
@@ -175,13 +181,29 @@ class NeosTheme {
   // ═══════════════════════════════════════════════════════
 
   static List<BoxShadow> get _glowPurple => [
-    BoxShadow(color: _electricPurple.withValues(alpha: .3), blurRadius: 40, spreadRadius: 0),
-    BoxShadow(color: _electricPurple.withValues(alpha: .15), blurRadius: 80, spreadRadius: 0),
+    BoxShadow(
+      color: _electricPurple.withValues(alpha: .3),
+      blurRadius: 40,
+      spreadRadius: 0,
+    ),
+    BoxShadow(
+      color: _electricPurple.withValues(alpha: .15),
+      blurRadius: 80,
+      spreadRadius: 0,
+    ),
   ];
 
   static List<BoxShadow> get _glowBlue => [
-    BoxShadow(color: _iceBlue.withValues(alpha: .3), blurRadius: 40, spreadRadius: 0),
-    BoxShadow(color: _iceBlue.withValues(alpha: .15), blurRadius: 80, spreadRadius: 0),
+    BoxShadow(
+      color: _iceBlue.withValues(alpha: .3),
+      blurRadius: 40,
+      spreadRadius: 0,
+    ),
+    BoxShadow(
+      color: _iceBlue.withValues(alpha: .15),
+      blurRadius: 80,
+      spreadRadius: 0,
+    ),
   ];
 
   static const List<BoxShadow> _glowRed = [
@@ -421,7 +443,9 @@ class NeosTheme {
     const Color textPrimary = _whitePure;
     const Color textSecondary = _coldSilverDim;
     const Color textMuted = _coldSilverMuted;
-    final textOnAccent = _electricPurple.computeLuminance() > 0.18 ? _voidBlack : _whitePure;
+    final textOnAccent = _electricPurple.computeLuminance() > 0.18
+        ? _voidBlack
+        : _whitePure;
     const Color surface = _graphite900;
     const Color surfaceVariant = _graphite800;
     const Color outline = Color(0x1AFFFFFF);
@@ -641,22 +665,24 @@ class NeosTheme {
         height: 72,
       ),
 
-      dialogTheme: DialogThemeData(
-        backgroundColor: _graphite900,
-        elevation: 24,
+      dialogTheme: const DialogThemeData(
+        backgroundColor: Color(0xf02a2b31),
+        surfaceTintColor: Colors.transparent,
+        elevation: 10,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_radius2Xl),
-          side: const BorderSide(color: Color(0x1AFFFFFF)),
+          borderRadius: BorderRadius.all(Radius.circular(28)),
+          side: BorderSide(color: Color(0x40ffffff), width: .7),
         ),
-        titleTextStyle: GoogleFonts.orbitron(
-          color: textPrimary,
-          fontSize: 20,
-          fontWeight: FontWeight.w700,
+        titleTextStyle: TextStyle(
+          color: Colors.white,
+          fontSize: 18,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -.35,
         ),
         contentTextStyle: TextStyle(
-          color: textSecondary,
-          fontSize: 16,
-          fontFamily: 'SpaceGrotesk',
+          color: Color(0xffe4e5eb),
+          fontSize: 15,
+          height: 1.32,
         ),
       ),
 
@@ -702,17 +728,21 @@ class NeosTheme {
         preferBelow: false,
       ),
 
-      snackBarTheme: SnackBarThemeData(
-        backgroundColor: _graphite900,
+      snackBarTheme: const SnackBarThemeData(
+        backgroundColor: Color(0xf02a2c34),
         contentTextStyle: TextStyle(
-          color: _coldSilver,
-          fontFamily: 'SpaceGrotesk',
-          fontSize: 14,
+          color: Colors.white,
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+          height: 1.3,
+          letterSpacing: -.2,
         ),
-        actionTextColor: _iceBlue,
+        actionTextColor: Color(0xff81c4ff),
         behavior: SnackBarBehavior.floating,
+        insetPadding: EdgeInsets.fromLTRB(14, 8, 14, 20),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_radiusLg),
+          borderRadius: BorderRadius.all(Radius.circular(23)),
+          side: BorderSide(color: Color(0x4dffffff), width: .7),
         ),
         elevation: 8,
       ),

@@ -9,6 +9,107 @@ import 'package:neos/features/vpn/data/vpn_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('sync discards keys only for explicitly withdrawn profiles', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'neos_phone_v1': jsonEncode({
+        'token': 'test',
+        'profiles': [
+          {'id': 'p1', 'pub': 'one'},
+          {'id': 'p2', 'pub': 'two'},
+        ],
+        'keys': {'one': 's', 'two': 't', 'spare': 'u'},
+      }),
+    });
+    final api = Dio(
+      BaseOptions(baseUrl: 'https://example.invalid/api/v1/phones/'),
+    );
+    api.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) => handler.resolve(
+          Response(
+            requestOptions: request,
+            statusCode: 200,
+            data: {
+              'data': {
+                'profiles': [],
+                'withdrawn': ['p1'],
+              },
+            },
+          ),
+        ),
+      ),
+    );
+    final phone = PhoneProfiles(api: api);
+    await phone.sync();
+    final saved = jsonDecode(
+      (await const FlutterSecureStorage().read(key: 'neos_phone_v1'))!,
+    );
+    expect(saved['keys'], {'two': 't', 'spare': 'u'});
+    expect(saved['profiles'], isEmpty);
+  });
+  test(
+    'accepted deferred revocation removes only the requested profile',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'neos_phone_v1': jsonEncode({
+          'token': 'test',
+          'profiles': [
+            {'id': 'p1', 'pub': 'one'},
+            {'id': 'p2', 'pub': 'two'},
+          ],
+          'keys': {'one': 's', 'two': 't'},
+        }),
+      });
+      final api = Dio(
+        BaseOptions(baseUrl: 'https://example.invalid/api/v1/phones/'),
+      );
+      api.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) => handler.resolve(
+            Response(
+              requestOptions: request,
+              statusCode: 202,
+              data: {
+                'data': {'queued': true, 'revoked': false},
+              },
+            ),
+          ),
+        ),
+      );
+      final phone = PhoneProfiles(api: api);
+      await phone.loadCached();
+      expect(await phone.revoke('p1'), isTrue);
+      final reopened = PhoneProfiles(api: api);
+      await reopened.loadCached();
+      expect(reopened.profiles.single['id'], 'p2');
+      final saved = jsonDecode(
+        (await const FlutterSecureStorage().read(key: 'neos_phone_v1'))!,
+      );
+      expect(saved['keys'], {'two': 't'});
+    },
+  );
+  test(
+    'Revocation reports a node failure separately from an offline phone',
+    () {
+      final req = RequestOptions(path: 'profiles/example');
+      final offline = DioException(requestOptions: req);
+      final node = DioException(
+        requestOptions: req,
+        response: Response(
+          requestOptions: req,
+          statusCode: 502,
+          data: 'sensitive backend details',
+        ),
+      );
+      expect(PhoneProfiles.revokeError(node), contains('VPN-сервере'));
+      expect(PhoneProfiles.revokeError(node), isNot(contains('sensitive')));
+      expect(
+        PhoneProfiles.revokeError(offline),
+        isNot(PhoneProfiles.revokeError(node)),
+      );
+    },
+  );
+
   test('QR preview only shows the protocol and endpoint', () {
     const profile =
         '[Interface]\nPrivateKey = hidden\n[Peer]\nEndpoint = example.org:51820';

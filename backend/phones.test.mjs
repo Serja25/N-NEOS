@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import express from 'express';
 import Database from 'better-sqlite3';
-import {installPhones} from './provision/phones.mjs';
+import {installPhones,retireServer} from './provision/phones.mjs';
 
 test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   const db=new Database(':memory:');
@@ -95,9 +95,22 @@ test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
     UPDATE wireguard_peers SET protocol='awg' WHERE id='aw';`);
   const revoke=(phone,id,status=200)=>request('v1/phones/profiles/'+id,phone.token,undefined,status,'DELETE');
   await revoke(b,'aw',404);
-  await revoke(a,'aw',502);
-  assert.equal((await air(a)).length,2);
+  const queue=(token,serverId,status)=>request('admin/phones/revocations/aw',token,{serverId},status);
+  await queue(a.token,'a',401);
+  await queue('admin','wrong',404);
+  assert.deepEqual(await revoke(a,'aw',202),{revoked:false,queued:true});
+  assert.equal((await air(a)).length,1);
+  assert(api.status('aw').queued);
+  assert.equal(db.prepare("SELECT status FROM wireguard_peers WHERE id='aw'").get().status,'active');
+  assert.deepEqual((await list(a)).pendingRevocations,['aw']);
+  assert.deepEqual((await list(b)).pendingRevocations,[]);
+  await queue('admin','a',202);
+  assert.equal(db.prepare('SELECT count(*) n FROM phone_revocations').get().n,1);
   offline=false;
+  db.exec("UPDATE phone_revocations SET retry_at=0");
+  await Promise.all([api.processRevocations(),api.processRevocations()]);
+  assert.equal(api.status('aw').queued,null);
+  assert.equal(db.prepare("SELECT status FROM wireguard_peers WHERE id='aw'").get().status,'revoked');
   await revoke(a,'aw');
   await revoke(a,'aw');
   assert.deepEqual((await air(a)).map(p=>p.id),['p']);
@@ -198,4 +211,33 @@ test('email contacts, prior pairing, QR activation, retries and denial keep iden
   assert.deepEqual(owner().activations,[activation]);
   const again=register();
   assert.equal(again.withPhones(db.prepare('SELECT * FROM users').all()).length,4);
+});
+
+test('retire only the confirmed offline node, leave other profiles and users intact', t=>{
+  const db=new Database(':memory:');
+  t.after(()=>db.close());
+  db.pragma('foreign_keys=ON');
+  const a='11111111-1111-1111-1111-111111111111';
+  const b='22222222-2222-2222-2222-222222222222';
+  db.exec(`CREATE TABLE servers(id TEXT PRIMARY KEY, name TEXT, ssh_host TEXT);
+    CREATE TABLE users(id TEXT PRIMARY KEY, email TEXT, devices INTEGER,updated_at TEXT);
+    CREATE TABLE activity(id TEXT PRIMARY KEY,kind TEXT,details TEXT,created_at TEXT);
+    CREATE TABLE wireguard_peers(id TEXT PRIMARY KEY,server_id TEXT REFERENCES servers(id) ON DELETE CASCADE,
+      user_id TEXT,status TEXT);
+    INSERT INTO servers VALUES('${a}','old','192.0.2.1'),('${b}','current','192.0.2.2');
+    INSERT INTO users VALUES('u','a@example.org',2,null);
+    INSERT INTO wireguard_peers VALUES('p','${a}','u','active'),('q','${b}','u','active');`);
+  installPhones(express(),db,()=>{},()=>true,()=>{});
+  db.exec(`INSERT INTO phones(id,label,owner_name,email,expires) VALUES('f','phone','owner','a@example.org',0);
+    INSERT INTO phone_keys VALUES('k1','f'),('k2','f'),('spare','f');
+    INSERT INTO phone_profiles(peer,pub,endpoint,server_key) VALUES('p','k1','x','k'),('q','k2','y','k');`);
+  assert.throws(()=>retireServer(db,a,'192.0.2.2'));
+  assert.equal(db.prepare('SELECT count(*) n FROM servers').get().n,2);
+  assert.deepEqual(retireServer(db,a,'192.0.2.1'),{deleted:true,profiles:1,deliveries:1});
+  assert.deepEqual(db.prepare('SELECT id FROM servers').pluck().all(),[b]);
+  assert.deepEqual(db.prepare('SELECT peer FROM phone_profiles').pluck().all(),['q']);
+  assert.deepEqual(db.prepare('SELECT pub FROM phone_keys ORDER BY pub').pluck().all(),['k2','spare']);
+  assert.deepEqual(db.prepare('SELECT peer FROM phone_withdrawals').pluck().all(),['p']);
+  assert.equal(db.prepare('SELECT devices FROM users').pluck().get(),1);
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
 });

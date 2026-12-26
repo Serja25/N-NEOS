@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../data/country_names.dart';
@@ -147,86 +149,231 @@ class _CountryButton extends StatelessWidget {
   );
 }
 
-class ServerPicker extends StatelessWidget {
+typedef ProfileRemoval = Future<void> Function(Object, ValueChanged<String>);
+
+class ServerPicker extends StatefulWidget {
   final PhoneProfiles inbox;
-  const ServerPicker(this.inbox, {super.key});
+  final ProfileRemoval onRemove;
+  const ServerPicker(this.inbox, {required this.onRemove, super.key});
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: FractionallySizedBox(
-      heightFactor: .75,
-      child: ListenableBuilder(
-        listenable: inbox,
-        builder: (context, _) => Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 6, 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      tr('Выбор сервера', 'Select server'),
-                      style: const TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w600,
-                      ),
+  State<ServerPicker> createState() => _ServerPickerState();
+}
+
+class _ServerPickerState extends State<ServerPicker> {
+  bool removing = false;
+  int revision = 0;
+  String? notice;
+  Future<void> remove(Object request) async {
+    if (removing) return;
+    setState(() {
+      removing = true;
+      notice = null;
+    });
+    try {
+      await widget.onRemove(request, (text) {
+        if (mounted) setState(() => notice = text);
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          removing = false;
+          revision++;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final inbox = widget.inbox;
+    const radius = BorderRadius.all(Radius.circular(32));
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+      child: FractionallySizedBox(
+        heightFactor: .76,
+        child: ClipRRect(
+          borderRadius: radius,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                border: Border.all(color: const Color(0x50ffffff), width: .8),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xa636455d), Color(0xb8111828)],
+                ),
+              ),
+              child: Theme(
+                data: Theme.of(context).copyWith(
+                  iconButtonTheme: IconButtonThemeData(
+                    style: IconButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: const Color(0x14ffffff),
                     ),
                   ),
-                  IconButton(
-                    tooltip: tr('Обновить', 'Refresh'),
-                    onPressed: inbox.busy ? null : () => inbox.sync(),
-                    icon: const Icon(Icons.refresh),
+                  textButtonTheme: TextButtonThemeData(
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xff85caff),
+                    ),
                   ),
-                  IconButton(
-                    tooltip: tr('Закрыть', 'Close'),
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close),
+                ),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ListenableBuilder(
+                    listenable: inbox,
+                    builder: (context, _) => Column(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 5,
+                          margin: const EdgeInsets.only(top: 9),
+                          decoration: BoxDecoration(
+                            color: Colors.white38,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 8, 6, 6),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  tr('Выбор сервера', 'Select server'),
+                                  style: const TextStyle(
+                                    fontSize: 21,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: tr('Обновить', 'Refresh'),
+                                onPressed: inbox.busy || removing
+                                    ? null
+                                    : () {
+                                        setState(() => notice = null);
+                                        inbox.sync();
+                                      },
+                                icon: const Icon(Icons.refresh),
+                              ),
+                              IconButton(
+                                tooltip: tr('Закрыть', 'Close'),
+                                onPressed: () => Navigator.pop(context),
+                                icon: const Icon(Icons.close),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (inbox.busy || removing)
+                          const LinearProgressIndicator(minHeight: 2),
+                        Expanded(
+                          child: ListView(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            children: [
+                              Text(
+                                tr(
+                                  'Нажмите на флаг или глобус, чтобы выбрать страну.',
+                                  'Tap a flag or globe to select a country.',
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(20),
+                                child: Material(
+                                  color: const Color(0x16ffffff),
+                                  child: IgnorePointer(
+                                    ignoring: removing,
+                                    child: ServerRows(
+                                      inbox,
+                                      key: ValueKey(revision),
+                                      onRemove: remove,
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                              if (inbox.message != null)
+                                Text(
+                                  inbox.message!,
+                                  style: const TextStyle(
+                                    color: Color(0xff99ddff),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (notice != null)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0x30ffffff),
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: Text(
+                                  notice!,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        TextButton.icon(
+                          onPressed: removing
+                              ? null
+                              : () => Navigator.pop(
+                                  context,
+                                  ProfileAction.manage,
+                                ),
+                          icon: const Icon(Icons.tune),
+                          label: Text(tr('Профили VPN', 'VPN profiles')),
+                        ),
+                      ],
+                    ),
                   ),
-                ],
+                ),
               ),
             ),
-            if (inbox.busy) const LinearProgressIndicator(),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: [
-                  Text(
-                    tr(
-                      'Нажмите на флаг или глобус, чтобы выбрать страну.',
-                      'Tap a flag or globe to select a country.',
-                    ),
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  ServerRows(inbox),
-                  if (inbox.message != null)
-                    Text(
-                      inbox.message!,
-                      style: const TextStyle(color: Color(0xff99ddff)),
-                    ),
-                ],
-              ),
-            ),
-            TextButton.icon(
-              onPressed: () => Navigator.pop(context, ProfileAction.manage),
-              icon: const Icon(Icons.tune),
-              label: Text(tr('Профили VPN', 'VPN profiles')),
-            ),
-          ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 enum ProfileAction { manage }
 
 class ServerRows extends StatefulWidget {
   final PhoneProfiles inbox;
-  const ServerRows(this.inbox, {super.key});
+  final ValueChanged<Object>? onRemove;
+  const ServerRows(this.inbox, {this.onRemove, super.key});
   @override
   State<ServerRows> createState() => _ServerRowsState();
 }
 
 class _ServerRowsState extends State<ServerRows> {
+  void remove(Object request) {
+    if (widget.onRemove != null) {
+      widget.onRemove!(request);
+    } else {
+      Navigator.pop(context, request);
+    }
+  }
+
   late final _local = Future.wait([
     VPNService.selectedProfile(),
     VPNService.savedQr(),
@@ -273,7 +420,7 @@ class _ServerRowsState extends State<ServerRows> {
             ),
             subtitle: Text(
               '$protocol · ${p['endpoint']}',
-              style: const TextStyle(fontSize: 12),
+              style: const TextStyle(fontSize: 12, color: Colors.white70),
             ),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
@@ -291,9 +438,7 @@ class _ServerRowsState extends State<ServerRows> {
                     Icons.delete_outline,
                     color: Color(0xffff8993),
                   ),
-                  onPressed: inbox.busy
-                      ? null
-                      : () => Navigator.pop(context, RevokeProfile(p)),
+                  onPressed: inbox.busy ? null : () => remove(RevokeProfile(p)),
                 ),
               ],
             ),
@@ -338,7 +483,7 @@ class _ServerRowsState extends State<ServerRows> {
                     Icons.delete_outline,
                     color: Color(0xffff8993),
                   ),
-                  onPressed: () => Navigator.pop(context, RemoveLocal(local)),
+                  onPressed: () => remove(RemoveLocal(local)),
                 ),
               ],
             ),
@@ -359,7 +504,20 @@ class _ServerRowsState extends State<ServerRows> {
           ),
         );
       }
-      return Column(children: rows);
+      return Column(
+        children: [
+          for (final (i, row) in rows.indexed) ...[
+            if (i > 0)
+              const Divider(
+                height: 1,
+                thickness: .5,
+                indent: 58,
+                color: Colors.white24,
+              ),
+            row,
+          ],
+        ],
+      );
     },
   );
 }
