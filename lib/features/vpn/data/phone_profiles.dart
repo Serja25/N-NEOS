@@ -418,7 +418,7 @@ class PhoneProfiles extends ChangeNotifier {
         }
       }
       final available = response.data['data']['available'] as int? ?? 8;
-      if (available < 0 || available > 8) throw const FormatException();
+      if (available < 0) throw const FormatException();
       final extra = available < 4
           ? await _newKeys(8 - available)
           : <String, String>{};

@@ -60,6 +60,15 @@ test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   api.assign({id:'aw',publicKey:awgPub},api.recipient(first.id),{},settings);
   const air=async phone=>(await (await fetch('http://127.0.0.1:'+listener.address().port+'/api/v1/phones/profiles',{
     headers:{authorization:'Bearer '+phone.token,'X-Neos-Awg':'1'}})).json()).data.profiles;
+  // Legacy devices can have 13 spare keys. The installed client accepts 0..8.
+  const insertKey=db.prepare('INSERT INTO phone_keys(pub,phone) VALUES (?,?)');
+  for(let i=0;i<7;i++)insertKey.run(randomBytes(32).toString('base64'),first.id);
+  const countKeys=()=>db.prepare('SELECT count(*) n FROM phone_keys WHERE phone=?').get(first.id).n;
+  assert.equal(countKeys(),15);
+  assert.equal((await list(a)).available,8);
+  assert.equal((await list(b)).available,8);
+  await request('v1/phones/received',a.token,{ids:[],publicKeys:[randomBytes(32).toString('base64')]});
+  assert.equal(countKeys(),15);
   const [delivered] = (await list(a)).profiles;
   assert.equal(delivered.server_country,'Netherlands');
   assert.equal(delivered.server_country_code,'NL');

@@ -160,8 +160,9 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
   });
 
   const cleanup = () => db.prepare('DELETE FROM phones WHERE token_hash IS NULL AND expires<=?').run(Date.now());
+  // Mobile clients accept at most eight spare keys. Keep surplus keys in storage.
   const keys = db.prepare(`SELECT k.pub FROM phone_keys k LEFT JOIN phone_profiles p ON k.pub=p.pub
-    WHERE k.phone=? AND p.peer IS NULL`);
+    WHERE k.phone=? AND p.peer IS NULL LIMIT 8`);
   const active = db.prepare('SELECT id,label,owner_name,email,seen FROM phones WHERE id=? AND token_hash IS NOT NULL');
   app.post('/api/admin/phones', requireAdmin, (req,res) => {
     cleanup();
@@ -219,6 +220,7 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
   const offered = updateDir ? installUpdates(app, updateDir, requireAdmin, auth, allowOperation) : () => ({});
   app.delete('/api/v1/phones/profiles/:peer',auth,async(req,res)=>{
     res.set('Cache-Control','no-store');
+    res.once('finish',()=>{if(res.statusCode>=400)console.warn('Phone revocation failed',res.statusCode);});
     if (!allowOperation('phone-revoke:'+req.phone.id, 12, 60000)) return fail(res,429,'Повторите позже.');
     const peer=db.prepare(`SELECT w.* FROM phone_profiles p JOIN phone_keys k ON k.pub=p.pub
       JOIN wireguard_peers w ON w.id=p.peer AND w.public_key=p.pub

@@ -60,6 +60,7 @@ void main() {
                 data = true;
               } else {
                 data = {
+                  'available': 13,
                   'profiles': [
                     if (active)
                       {
