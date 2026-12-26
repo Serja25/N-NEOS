@@ -46,7 +46,7 @@ AllowedIPs = 0.0.0.0/0
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Netherlands · NL'), findsOneWidget);
-    expect(find.text('🇳🇱'), findsOneWidget);
+    expect(find.byKey(const ValueKey('flag-NL')), findsOneWidget);
     expect(find.text('WG · ЗАЩИЩЁНО'), findsOneWidget);
     bloc.add(
       const VPNStatusUpdated({'status': 'connected', 'activeProtocol': 'awg'}),

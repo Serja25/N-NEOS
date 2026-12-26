@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import express from 'express';
 import {installUpdates} from './provision/android-updates.mjs';
@@ -8,7 +10,7 @@ import {installUpdates} from './provision/android-updates.mjs';
 for (const platform of ['android','ios']) test('Private distribution and QR access: '+platform,async t=>{
   const ios=platform==='ios';
   const base=ios?'ios-update':'update';
-  const dir=fs.mkdtempSync('/tmp/neos-updates-');
+  const dir=fs.mkdtempSync(join(tmpdir(), 'neos-updates-'));
   const app=express();app.use(express.json());
   const guard=token=>(req,res,next)=>req.get('authorization')===token?(req.admin={id:1},next()):res.sendStatus(401);
   const offered=installUpdates(app,dir,guard('admin'),guard('phone'),()=>true,platform);

@@ -1,7 +1,7 @@
 name: neos
 description: НЕОСЬ — Доступ к иному уровню. Секретная технологическая организация.
 publish_to: 'none'
-version: 1.0.9+25
+version: 1.0.10+26
 
 environment:
   sdk: '>=3.13.0 <4.0.0'
@@ -97,6 +97,8 @@ flutter:
   uses-material-design: true
   generate: true
 
+  assets:
+    - assets/flags/
   fonts:
     - family: SpaceGrotesk
       fonts:

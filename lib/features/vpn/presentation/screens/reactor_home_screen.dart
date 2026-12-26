@@ -1,3 +1,5 @@
+import '../../data/country_names.dart';
+
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
@@ -92,7 +94,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
   int? _offeredBuild;
   Future<void> _syncPhone() async {
-    if (_inbox.busy || _resetting) return;
+    if (_inbox.busy || _resetting || _removing) return;
     await _inbox.sync();
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     final update = _inbox.appUpdate;
@@ -166,15 +168,50 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     await _applyProfile(result);
   }
 
-  Future<void> _revoke(Map<String, dynamic> p) async {
-    final protocol = p['awg'] == null ? 'WG' : 'AWG';
-    final answer = await showDialog<bool>(
+  bool _removing = false;
+  Future<void> _removeProfile(Object request) async {
+    if (_removing) return;
+    final bloc = context.read<VPNBloc>();
+    final messenger = ScaffoldMessenger.of(context);
+    final panel = request is RevokeProfile ? request.profile : null;
+    String? config;
+    if (panel != null) {
+      try {
+        config = _inbox.configuration(panel);
+      } catch (_) {
+        /* Revoke by profile ID even if the cached config is damaged. */
+      }
+    } else {
+      config = (request as RemoveLocal).profile;
+    }
+    final endpoint =
+        panel?['endpoint']?.toString() ??
+        VPNService.profileLabel(config ?? '') ??
+        '';
+    final stop = bloc.state.isConnected || bloc.state.isConnecting;
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(tr('Отозвать доступ?', 'Revoke access?')),
+        title: Text(
+          panel == null
+              ? tr('Удалить с телефона?', 'Remove from phone?')
+              : tr('Отозвать доступ?', 'Revoke access?'),
+        ),
         content: Text(
-          "${p['name']}\n$protocol · ${p['endpoint']}\n\n"
-          "${tr('Панель удалит этот профиль с телефона и отзовёт его на сервере. Для повторного подключения понадобится новый профиль. Другие устройства сохранят доступ.', 'The panel will revoke this profile and remove it from this phone. You will need a new profile to reconnect. Other devices keep access.')}",
+          [
+            endpoint,
+            if (stop) tr('VPN будет отключён.', 'VPN will disconnect.'),
+            if (panel != null)
+              tr(
+                'Панель отзовёт доступ только для этого профиля. Другие устройства сохранят доступ.',
+                'The panel will revoke this profile only. Other devices keep access.',
+              )
+            else
+              tr(
+                'Удалится локальная копия. Доступ на сервере останется действующим.',
+                'Only the local copy will be removed. Server access will remain active.',
+              ),
+          ].join('\n\n'),
         ),
         actions: [
           TextButton(
@@ -184,46 +221,61 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(
-              tr('Отозвать', 'Revoke'),
+              panel == null
+                  ? tr('Удалить', 'Remove')
+                  : tr('Отозвать', 'Revoke'),
               style: const TextStyle(color: Colors.redAccent),
             ),
           ),
         ],
       ),
     );
-    if (!mounted || answer != true) return;
-    final bloc = context.read<VPNBloc>();
-    if (bloc.state.isConnected || bloc.state.isConnecting) return;
-    final messenger = ScaffoldMessenger.of(context);
-    bool revoked = false;
+    if (!mounted || confirmed != true || _removing) return;
+    _removing = true;
+    var revoked = false;
+    void message(String text) {
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text(text)));
+    }
+
     try {
-      final config = _inbox.configuration(p);
-      await _inbox.revoke(p['id'] as String);
-      revoked = true;
-      final cleared = await VPNService.forgetRevoked(config);
+      if (bloc.state.isConnected || bloc.state.isConnecting) {
+        if (!stop || !await VPNService.disconnect()) {
+          message(tr('Сначала отключите VPN.', 'Disconnect VPN first.'));
+          return;
+        }
+      }
+      if (panel != null) {
+        await _inbox.revoke(panel['id'] as String);
+        revoked = true;
+      }
+      final cleared = config != null && await VPNService.forgetRevoked(config);
       if (!mounted) return;
       if (cleared) bloc.add(VPNLocalReset());
       _reloadProtocol();
-      messenger.showSnackBar(
-        SnackBar(content: Text(tr('Доступ отозван', 'Access revoked'))),
+      message(
+        panel == null
+            ? tr('Профиль удалён с телефона', 'Profile removed from phone')
+            : tr('Доступ отозван', 'Access revoked'),
       );
     } catch (_) {
-      if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            revoked
-                ? tr(
-                    'Доступ отозван. Обновите список.',
-                    'Access revoked. Refresh the list.',
-                  )
-                : tr(
-                    'Не удалось подтвердить отзыв. Обновите профили и повторите.',
-                    'Could not confirm revocation. Refresh profiles and retry.',
-                  ),
-          ),
-        ),
+      message(
+        revoked
+            ? tr(
+                'Доступ отозван. Обновите список.',
+                'Access revoked. Refresh the list.',
+              )
+            : panel == null
+            ? tr(
+                'Не удалось удалить локальный профиль.',
+                'Could not remove local profile.',
+              )
+            : tr(
+                'Панель не подтвердила отзыв. Проверьте связь с сервером и повторите.',
+                'Revocation not confirmed. Check server connectivity and retry.',
+              ),
       );
+    } finally {
+      _removing = false;
     }
   }
 
@@ -238,7 +290,10 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   }
 
   Future<void> _applyProfile(Object? result) async {
-    if (result is! String && result is! RevokeProfile) return;
+    if (result is RevokeProfile || result is RemoveLocal) {
+      return _removeProfile(result!);
+    }
+    if (result is! String || _removing) return;
     final state = context.read<VPNBloc>().state;
     if (state.isConnected || state.isConnecting) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -254,11 +309,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
       return;
     }
     try {
-      if (result is RevokeProfile) return await _revoke(result.profile);
-      final server = await VPNService.importProfile(
-        result as String,
-        fromPanel: true,
-      );
+      final server = await VPNService.importProfile(result, fromPanel: true);
       _reloadProtocol();
       if (!mounted) return;
       context.read<VPNBloc>().add(VPNProfileImported(server));
@@ -346,6 +397,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   int? _lastConnectTapMs;
 
   void _onConnectPressed(BuildContext context, VPNState state) {
+    if (_removing) return;
     if (state.isConnected) {
       context.read<VPNBloc>().add(VPNDisconnect());
     } else if (!state.isConnecting) {
@@ -1081,9 +1133,17 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     final savedLocation = server == null
         ? null
         : _inbox.locationForServer(server.endpoint, server.publicKey);
-    final countryCode = savedLocation?.code ?? server?.country.trim() ?? '';
-    final countryName =
-        savedLocation?.country ?? server?.countryName.trim() ?? '';
+    final manual = _inbox.overrideFor(server?.endpoint ?? '');
+    final countryCode =
+        manual ??
+        ((savedLocation?.code ?? '').isNotEmpty
+            ? savedLocation!.code
+            : server?.country.trim() ?? '');
+    final countryName = manual != null
+        ? countryNames[manual]![english ? 1 : 0]
+        : ((savedLocation?.country ?? '').isNotEmpty
+              ? savedLocation!.country
+              : server?.countryName.trim() ?? '');
     final endpoint = server?.endpoint.trim() ?? '';
     final endpointHost = Uri.tryParse('vpn://$endpoint')?.host ?? '';
     return AnimatedContainer(
@@ -1401,7 +1461,11 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           Expanded(
             child: Text(
               english
-                  ? 'VPN connection failed. Check your profile.'
+                  ? switch (state.error) {
+                      VPNState.stopError => 'Could not disconnect VPN.',
+                      VPNState.demandError => 'Auto-connect is unavailable.',
+                      _ => 'VPN connection failed. Check your profile.',
+                    }
                   : state.error ?? 'Ошибка VPN',
               style: TextStyle(
                 color: neos.signalRed,
@@ -1412,7 +1476,10 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           ),
           TextButton(
             onPressed: () {
-              if (state.selectedServer == null) {
+              if (state.error == VPNState.stopError) {
+                context.read<VPNBloc>().add(VPNDisconnect());
+              } else if (state.error == VPNState.demandError ||
+                  state.selectedServer == null) {
                 _settings();
               } else {
                 context.read<VPNBloc>().add(VPNConnect());

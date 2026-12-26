@@ -28,8 +28,9 @@ class UpdateAlerts {
       final launch = await plugin.getNotificationAppLaunchDetails();
       if (active &&
           launch?.didNotificationLaunchApp == true &&
-          launch?.notificationResponse?.payload == payload)
+          launch?.notificationResponse?.payload == payload) {
         open();
+      }
     } catch (_) {
       // The in-app prompt also works without the notification plugin.
     }
@@ -48,8 +49,9 @@ class UpdateAlerts {
             IOSFlutterLocalNotificationsPlugin
           >();
       if (ios != null) {
-        if (await ios.requestPermissions(alert: true, sound: true) != true)
+        if (await ios.requestPermissions(alert: true, sound: true) != true) {
           return;
+        }
       } else if (android == null) {
         return;
       } else if (await android.areNotificationsEnabled() != true) {

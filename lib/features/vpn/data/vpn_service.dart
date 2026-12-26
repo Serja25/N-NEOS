@@ -388,7 +388,7 @@ class VPNService {
       await _stopTunnel();
     }
     await _storage.delete(key: _profileKey);
-    await _storage.delete(key: 'neos_saved_qr_v1');
+    await _storage.write(key: 'neos_saved_qr_v1', value: '');
     _publish(VPNStatus.disconnected);
   }
 
@@ -398,7 +398,7 @@ class VPNService {
     _starting = true;
     try {
       final attempt = _startProfile(generation);
-      if (!Platform.isIOS) return await attempt;
+      if (!Platform.isIOS && !Platform.isAndroid) return await attempt;
       return await attempt.timeout(const Duration(seconds: 45));
     } on TimeoutException {
       if (generation != _startGeneration) return false;
@@ -410,7 +410,7 @@ class VPNService {
       }
       if (generation + 1 != _startGeneration) return false;
       const message =
-          "iOS не ответила за 45 секунд. Проверьте разрешение VPN и повторите.";
+          "Служба VPN не ответила за 45 секунд. Проверьте разрешение VPN и повторите.";
       _publish(VPNStatus.failed, error: message);
       throw PlatformException(code: "vpn_start_timeout", message: message);
     } finally {
@@ -517,8 +517,10 @@ class VPNService {
       _publish(VPNStatus.disconnected);
       return true;
     } catch (error) {
-      debugPrint('VPN disconnect failed: $error');
-      _publish(VPNStatus.failed, error: _userFacingError(error));
+      // A rejected stop does not prove that the tunnel went down.
+      debugPrint('VPN disconnect failed: ${error.runtimeType}');
+      await _refreshStatus();
+
       return false;
     }
   }
@@ -666,7 +668,7 @@ class VPNService {
       }
     }
     if (matchesProfile(await savedQr(), profile)) {
-      await _storage.delete(key: 'neos_saved_qr_v1');
+      await _storage.write(key: 'neos_saved_qr_v1', value: '');
     }
     return selected;
   }
@@ -682,6 +684,14 @@ class VPNService {
         : chosen == 'auto'
         ? 'WG / AWG'
         : 'WG';
+  }
+
+  static String profileEndpoint(String profile) {
+    try {
+      return _serverFromProfile(profile).endpoint;
+    } catch (_) {
+      return '';
+    }
   }
 
   static String? profileCountry(String profile) {
@@ -757,14 +767,14 @@ class VPNService {
         case 'no_extension':
           return 'В сборке iOS отсутствует расширение VPN. Обновите приложение.';
         case 'not_prepared':
-          return 'Разрешите НЕОСЬ добавление конфигурации VPN в настройках iPhone.';
+          return 'Разрешите НЕОСЬ добавление конфигурации VPN в настройках устройства.';
         case 'bad_config':
           return detail.isEmpty
               ? 'Профиль WireGuard некорректен.'
               : 'Профиль WireGuard: $detail';
         case 'failed':
           return detail.isEmpty
-              ? 'iOS не смогла запустить VPN-туннель.'
+              ? 'Не удалось запустить VPN-туннель.'
               : 'Сбой запуска VPN: $detail';
         default:
           return detail.isEmpty
@@ -780,7 +790,7 @@ class VPNService {
       return 'В сборке iOS отсутствует расширение VPN. Обновите приложение.';
     }
     if (text.toLowerCase().contains('not_prepared')) {
-      return 'Разрешите НЕОСЬ добавление конфигурации VPN в настройках iPhone.';
+      return 'Разрешите НЕОСЬ добавление конфигурации VPN в настройках устройства.';
     }
     return 'Не удалось запустить защищённое соединение.';
   }

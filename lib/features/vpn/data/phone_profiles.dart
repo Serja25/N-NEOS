@@ -1,3 +1,4 @@
+import 'country_names.dart';
 import 'vpn_server_location.dart';
 
 import 'package:path_provider/path_provider.dart';
@@ -50,9 +51,44 @@ class PhoneProfiles extends ChangeNotifier {
     return text == null ? null : jsonDecode(text) as Map<String, dynamic>;
   }
 
+  final _countries = <String, String>{};
+  static const _countryKey = 'neos.countryOverrides.v1';
+  static String _host(String endpoint) =>
+      Uri.tryParse('vpn://$endpoint')?.host.toLowerCase() ?? '';
+  String? overrideFor(String endpoint) => _countries[_host(endpoint)];
+  Future<void> setCountry(String endpoint, String code) async {
+    final host = _host(endpoint);
+    if (host.isEmpty || (code.isNotEmpty && !countryNames.containsKey(code))) {
+      throw const FormatException();
+    }
+    final next = {..._countries};
+    if (code.isEmpty) {
+      next.remove(host);
+    } else {
+      next[host] = code;
+    }
+    await _storage.write(key: _countryKey, value: jsonEncode(next));
+    _countries
+      ..clear()
+      ..addAll(next);
+    notifyListeners();
+  }
+
   // Resolve only profiles already saved on this device. No network request.
   Future<void> loadCached() async {
     _vault ??= await _read(_vaultKey);
+    try {
+      final values = await _read(_countryKey);
+      if (values != null) {
+        for (final e in values.entries) {
+          if (countryNames.containsKey(e.value)) {
+            _countries[e.key] = e.value as String;
+          }
+        }
+      }
+    } on FormatException {
+      /* A damaged label must not block profile sync. */
+    }
   }
 
   Future<void> _save(Map<String, dynamic> value) async {
@@ -156,7 +192,7 @@ class PhoneProfiles extends ChangeNotifier {
         );
         return false;
       }
-      _vault ??= await _read(_vaultKey);
+      await loadCached();
       final receipt = qrProfile == null ? null : qrReceipt(qrProfile);
       final normalized = (address ?? '').trim().toLowerCase();
       final initial = _vault == null;
@@ -322,7 +358,7 @@ class PhoneProfiles extends ChangeNotifier {
       if (Uri.parse(_api.options.baseUrl).scheme != 'https') {
         throw const FormatException();
       }
-      _vault ??= await _read(_vaultKey);
+      await loadCached();
       if (_vault == null && code != null) {
         final normalized = code.toUpperCase().replaceAll(RegExp(r'[\s-]'), '');
         if (!RegExp(r'^[A-F0-9]{12}$').hasMatch(normalized)) {
@@ -494,8 +530,8 @@ class PhoneProfiles extends ChangeNotifier {
 
   static VpnServerLocation? profileLocation(Map<String, dynamic> profile) =>
       VpnServerLocation.read({
-        'country': profile['server_country'],
-        'code': profile['server_country_code'],
+        'country': profile['server_country'] ?? profile['country'],
+        'code': profile['server_country_code'] ?? profile['country_code'],
       });
 
   VpnServerLocation? locationForServer(String endpoint, String serverKey) {
@@ -511,6 +547,7 @@ class PhoneProfiles extends ChangeNotifier {
   }
 
   Future<void> revoke(String id) async {
+    await _syncing;
     final current = _vault;
     if (busy || current == null || !profiles.any((p) => p['id'] == id)) {
       throw StateError('Profile unavailable');

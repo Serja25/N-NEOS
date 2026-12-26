@@ -12,8 +12,9 @@ bool validUpdate(Map<String, dynamic>? info, int current) {
       info['build'] is! int ||
       info['size'] is! int ||
       info['version'] is! String ||
-      info['sha256'] is! String)
+      info['sha256'] is! String) {
     return false;
+  }
   final int size = info['size'];
   return info['build'] > current &&
       size > 0 &&
@@ -95,8 +96,9 @@ class _AppUpdateState extends State<AppUpdate> {
         info['build'],
         info['size'],
         (n, total) {
-          if (mounted && (n / total - (progress ?? 0)) >= 0.005)
+          if (mounted && total > 0 && (n / total - (progress ?? 0)) >= 0.005) {
             setState(() => progress = n / total);
+          }
         },
       );
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
@@ -133,11 +135,12 @@ class _AppUpdateState extends State<AppUpdate> {
       );
     } finally {
       downloading = false;
-      if (mounted)
+      if (mounted) {
         setState(() {
           busy = false;
           progress = null;
         });
+      }
     }
   }
 

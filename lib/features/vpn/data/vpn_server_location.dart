@@ -1,3 +1,5 @@
+import 'country_names.dart';
+
 import 'dart:convert';
 
 /// Optional display metadata only: it is never passed to the VPN engine.
@@ -17,11 +19,32 @@ class VpnServerLocation {
     final name = country is String ? country.trim() : '';
     final letters = code is String ? code.trim().toUpperCase() : '';
     final safeName =
-        name.length <= 60 &&
+        !['не указана', 'unknown', 'xx'].contains(name.toLowerCase()) &&
+            name.length <= 60 &&
             !name.codeUnits.any((unit) => unit < 32 || unit == 127)
         ? name
         : '';
-    final safeCode = RegExp(r'^[A-Z]{2}$').hasMatch(letters) ? letters : '';
+    const aliases = {
+      'UK': 'GB',
+      'США': 'US',
+      'СОЕДИНЁННЫЕ ШТАТЫ': 'US',
+      'АНГЛИЯ': 'GB',
+      'ГОЛЛАНДИЯ': 'NL',
+      'ОАЭ': 'AE',
+      'РФ': 'RU',
+      'USA': 'US',
+    };
+    final key = safeName.toUpperCase();
+    final explicit = aliases[letters] ?? letters;
+    final safeCode = countryNames.containsKey(explicit)
+        ? explicit
+        : aliases[key] ??
+              countryNames.keys.firstWhere(
+                (id) =>
+                    id == key ||
+                    countryNames[id]!.any((v) => v.toUpperCase() == key),
+                orElse: () => '',
+              );
     return safeName.isEmpty && safeCode.isEmpty
         ? null
         : VpnServerLocation(safeName, safeCode);

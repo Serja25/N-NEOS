@@ -25,6 +25,87 @@ const server = VPNServer(
 );
 
 void main() {
+  testWidgets('Retry after a rejected stop repeats disconnect', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    var stops = 0;
+    final bloc = VPNBloc(disconnect: () async => ++stops == 2);
+    bloc.add(const VPNProfileImported(server));
+    await tester.pumpWidget(
+      BlocProvider.value(
+        value: bloc,
+        child: const MaterialApp(home: ReactorHomeScreen()),
+      ),
+    );
+    bloc.add(
+      const VPNStatusUpdated({'status': 'connected', 'activeProtocol': 'wg'}),
+    );
+    await tester.pump();
+    bloc.add(VPNDisconnect());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(bloc.state.error, VPNState.stopError);
+    await tester.tap(find.text('ПОВТОРИТЬ'));
+    await tester.pump();
+    expect(stops, 2);
+    expect(bloc.state.isDisconnected, isTrue);
+    expect(bloc.state.error, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(bloc.close);
+  });
+  testWidgets('Fresh native connection clears a previous failure', (
+    tester,
+  ) async {
+    final bloc = VPNBloc();
+    bloc.add(const VPNStatusUpdated({'status': 'failed', 'error': 'previous'}));
+    await tester.pump();
+    expect(bloc.state.hasError, isTrue);
+    bloc.add(
+      const VPNStatusUpdated({'status': 'connected', 'activeProtocol': 'wg'}),
+    );
+    await tester.pump();
+    expect(bloc.state.error, isNull);
+    await tester.runAsync(bloc.close);
+  });
+  testWidgets('Unsupported on-demand cannot appear enabled', (tester) async {
+    final bloc = VPNBloc();
+    bloc.add(const VPNOnDemandChanged(true));
+    await tester.pump();
+    expect(bloc.state.isOnDemandEnabled, isFalse);
+    expect(bloc.state.hasError, isTrue);
+    await tester.runAsync(bloc.close);
+  });
+  testWidgets('A rejected stop preserves connection and reports failure', (
+    tester,
+  ) async {
+    final bloc = VPNBloc(disconnect: () async => false);
+    bloc.add(
+      const VPNStatusUpdated({'status': 'connected', 'activeProtocol': 'awg'}),
+    );
+    await tester.pump();
+    bloc.add(VPNDisconnect());
+    await tester.pump();
+    expect(bloc.state.isConnected, isTrue);
+    expect(bloc.state.hasError, isTrue);
+    await tester.runAsync(bloc.close);
+  });
+  testWidgets('A repeated connect after native confirmation is ignored', (
+    tester,
+  ) async {
+    var starts = 0;
+    final bloc = VPNBloc(
+      connect: () async {
+        starts++;
+        return true;
+      },
+    );
+    bloc.add(const VPNStatusUpdated({'status': 'connected'}));
+    await tester.pump();
+    bloc.add(VPNConnect());
+    await tester.pump();
+    expect(starts, 0);
+    await tester.runAsync(bloc.close);
+  });
   testWidgets(
     'Top left status follows active protocol and clears on disconnect',
     (tester) async {
