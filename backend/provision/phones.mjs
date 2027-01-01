@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import {installUpdates} from './android-updates.mjs';
 import {randomBytes, randomUUID, createHash, createCipheriv, createPublicKey, generateKeyPairSync, diffieHellman, hkdfSync} from 'node:crypto';
 
 // Seal AWG parameters for one pre-registered iPhone key. No client private key on the server.
@@ -29,7 +31,7 @@ function validEmail(value) {
       !part.startsWith('-') && !part.endsWith('-'));
 }
 
-export function installPhones(app, db, requireAdmin, allowOperation, parseOwner, locate = () => ({})) {
+export function installPhones(app, db, requireAdmin, allowOperation, parseOwner, locate = () => ({}), updateDir = null, removal = null) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS phones (
       id TEXT PRIMARY KEY, label TEXT NOT NULL, owner_name TEXT NOT NULL, email TEXT NOT NULL,
@@ -93,7 +95,7 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
       if (!email || !validKeys(publicKeys)) conflict();
       const id = randomUUID();
       const name = email.split('@')[0].slice(0, 64);
-      const kind = platform === 'android' ? 'Android' : platform === 'ios' ? 'iPhone' : 'НЕОСЬ';
+      const kind = platform === 'windows' ? 'Windows' : platform === 'android' ? 'Android' : platform === 'ios' ? 'iPhone' : 'НЕОСЬ';
       const label = kind + ' · ' + id.slice(0, 8).toUpperCase();
       phone = {id, label, email, owner_name:name};
       db.prepare(`INSERT INTO phones(id,label,owner_name,email,expires,token_hash,seen,origin)
@@ -159,15 +161,16 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
   });
 
   const cleanup = () => db.prepare('DELETE FROM phones WHERE token_hash IS NULL AND expires<=?').run(Date.now());
+  // Mobile clients accept at most eight spare keys. Keep surplus keys in storage.
   const keys = db.prepare(`SELECT k.pub FROM phone_keys k LEFT JOIN phone_profiles p ON k.pub=p.pub
-    WHERE k.phone=? AND p.peer IS NULL`);
+    WHERE k.phone=? AND p.peer IS NULL LIMIT 8`);
   const active = db.prepare('SELECT id,label,owner_name,email,seen FROM phones WHERE id=? AND token_hash IS NOT NULL');
   app.post('/api/admin/phones', requireAdmin, (req,res) => {
     cleanup();
     let owner;
     try { owner = parseOwner(req.body || {}); } catch { return fail(res,400,'Укажите имя и email владельца.'); }
     const label = String(req.body.label || '').trim();
-    if (!label || label.length>60) return fail(res,400,'Укажите название iPhone.');
+    if (!label || label.length>60) return fail(res,400,'Укажите название устройства.');
     const code = randomBytes(6).toString('hex').toUpperCase();
     const expires = Date.now()+600000;
     const id = randomUUID();
@@ -214,15 +217,108 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
     req.phone=phone;
     next();
   }
+  if(updateDir) installUpdates(app, updateDir, requireAdmin, auth, allowOperation, 'windows');
+  const iosOffered = updateDir ? installUpdates(app, updateDir, requireAdmin, auth, allowOperation, 'ios') : () => ({});
+  const offered = updateDir ? installUpdates(app, updateDir, requireAdmin, auth, allowOperation) : () => ({});
+  // A queued request withdraws delivery immediately. Keep the peer active and
+  // its address reserved until the correct VPN node acknowledges removal.
+  db.exec(`CREATE TABLE IF NOT EXISTS phone_withdrawals (
+    phone TEXT NOT NULL REFERENCES phones(id) ON DELETE CASCADE,
+    peer TEXT NOT NULL, PRIMARY KEY(phone,peer)
+  );
+  CREATE TABLE IF NOT EXISTS phone_revocations (
+    peer TEXT PRIMARY KEY REFERENCES phone_profiles(peer) ON DELETE CASCADE,
+    phone TEXT NOT NULL, server_id TEXT NOT NULL, pub TEXT NOT NULL,
+    address TEXT NOT NULL, protocol TEXT NOT NULL, requested_at INTEGER NOT NULL,
+    retry_at INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0
+  )`);
+  const queued=db.prepare('SELECT * FROM phone_revocations WHERE peer=?');
+  const finishJob=db.prepare('DELETE FROM phone_revocations WHERE peer=?');
+  const pendingFor=db.prepare('SELECT peer FROM phone_revocations WHERE phone=?');
+  const withdrawnFor=db.prepare('SELECT peer FROM phone_withdrawals WHERE phone=?');
+  const getPeer=(peer,phone)=>db.prepare(`SELECT w.*,k.phone AS phone_id FROM phone_profiles p
+    JOIN phone_keys k ON k.pub=p.pub JOIN wireguard_peers w ON w.id=p.peer AND w.public_key=p.pub
+    WHERE p.peer=? AND w.source='iphone' AND k.phone=coalesce(?,k.phone)`).get(peer,phone);
+  const serverFor=db.prepare('SELECT * FROM servers WHERE id=?');
+  const matches=(job,peer)=>peer && peer.server_id===job.server_id && peer.public_key===job.pub &&
+    peer.protocol===job.protocol && peer.address===job.address && peer.phone_id===job.phone;
+  const enqueue=db.transaction(peer=>{
+    const existing=queued.get(peer.id);
+    if(existing)return matches(existing,peer);
+    db.prepare(`INSERT INTO phone_revocations(peer,phone,server_id,pub,address,protocol,requested_at)
+      VALUES(?,?,?,?,?,?,?)`).run(peer.id,peer.phone_id,peer.server_id,peer.public_key,peer.address,peer.protocol,Date.now());
+    return true;
+  });
+  async function attempt(job) {
+    const peer=getPeer(job.peer,job.phone);
+    if(!matches(job,peer))return false;
+    if(peer.status==='revoked'){finishJob.run(job.peer);return true;}
+    const server=serverFor.get(job.server_id);
+    if(peer.status!=='active'||!server||!removal?.managed(server)||removal.busy.has(peer.user_id))return false;
+    removal.busy.add(peer.user_id);
+    try {
+      await removal.remove(server,peer);
+      db.transaction(()=>{
+        const result=db.prepare(`UPDATE wireguard_peers SET status='revoked',revoked_at=?
+          WHERE id=? AND server_id=? AND status='active' AND public_key=? AND protocol=? AND address=?`)
+          .run(new Date().toISOString(),job.peer,job.server_id,job.pub,job.protocol,job.address);
+        if(result.changes!==1)throw Error('Peer changed');
+        removal.recount(peer.user_id);
+        db.prepare('INSERT OR IGNORE INTO phone_withdrawals(phone,peer) VALUES(?,?)').run(job.phone,job.peer);
+        finishJob.run(job.peer);
+      })();
+      return true;
+    } catch {
+      db.prepare('UPDATE phone_revocations SET attempts=attempts+1,retry_at=? WHERE peer=?').run(Date.now()+60000,job.peer);
+      return false;
+    } finally {removal.busy.delete(peer.user_id);}
+  }
+  let running=false;
+  async function processRevocations(){
+    if(running||!removal||!db.open)return;
+    running=true;
+    try{
+      const jobs=db.prepare('SELECT * FROM phone_revocations WHERE retry_at<=? ORDER BY retry_at,requested_at LIMIT 12').all(Date.now());
+      for(const job of jobs){
+        if(!queued.get(job.peer))continue;
+        db.prepare('UPDATE phone_revocations SET retry_at=? WHERE peer=?').run(Date.now()+60000,job.peer);
+        await attempt(job);
+      }
+    } finally {running=false;}
+  }
+  if(removal){
+    const timer=setInterval(()=>{
+      if(!db.open){clearInterval(timer);return;}
+      processRevocations().catch(()=>console.warn('Phone revocation retry failed'));
+    },15000);
+    timer.unref();
+  }
+  async function withdraw(req,res,phone){
+    res.set('Cache-Control','no-store');
+    if(!allowOperation('phone-revoke:'+(phone??'admin:'+req.admin?.id),12,60000))return fail(res,429,'Повторите позже.');
+    const peer=getPeer(req.params.peer,phone);
+    if(!peer || (phone===null && req.body?.serverId!==peer.server_id))return fail(res,404,'Профиль не найден.');
+    if(peer.status==='revoked')return res.json({data:{revoked:true,queued:false}});
+    const server=serverFor.get(peer.server_id);
+    if(peer.status!=='active'||!server||!removal?.managed(server)||!['wg','awg'].includes(peer.protocol)||
+       !enqueue(peer))return fail(res,409,'Не удалось запланировать отзыв.');
+    const job=queued.get(peer.id);
+    const done=job.retry_at<=Date.now() && await Promise.race([
+      attempt(job),new Promise(resolve=>setTimeout(()=>resolve(false),7000).unref())
+    ]);
+    return res.status(done?200:202).json({data:{revoked:done,queued:!done}});
+  }
+  app.delete('/api/v1/phones/profiles/:peer',auth,(req,res)=>withdraw(req,res,req.phone.id));
+  app.post('/api/admin/phones/revocations/:peer',requireAdmin,(req,res)=>withdraw(req,res,null));
   app.get('/api/v1/phones/profiles',auth,(req,res)=>{
     res.set('Cache-Control','no-store');
     const supportsAwg = req.get('X-Neos-Awg') === '1';
     const profiles=db.prepare(`SELECT p.peer AS id,p.awg_box,p.pub,p.endpoint,p.server_key,w.name,w.address,s.name AS server,s.country AS server_country,s.code AS server_country_code
       FROM phone_profiles p JOIN phone_keys k ON k.pub=p.pub JOIN wireguard_peers w ON w.id=p.peer
-      JOIN servers s ON s.id=w.server_id WHERE k.phone=? AND w.status='active' AND (p.awg_box IS NULL OR ?=1) ORDER BY w.created_at DESC`).all(req.phone.id,Number(supportsAwg));
+      JOIN servers s ON s.id=w.server_id WHERE k.phone=? AND w.status='active' AND NOT EXISTS (SELECT 1 FROM phone_revocations r WHERE r.peer=p.peer) AND (p.awg_box IS NULL OR ?=1) ORDER BY w.created_at DESC`).all(req.phone.id,Number(supportsAwg));
     db.prepare('UPDATE phones SET seen=? WHERE id=?').run(Date.now(),req.phone.id);
-    res.json({data:{label:req.phone.label, email:req.phone.email,
-      device:req.phone.id.slice(0,8).toUpperCase(), profiles, available:keys.all(req.phone.id).length}});
+    res.json({data:{androidUpdate:offered(),iosUpdate:iosOffered(),label:req.phone.label, email:req.phone.email,
+      device:req.phone.id.slice(0,8).toUpperCase(), profiles, withdrawn:withdrawnFor.all(req.phone.id).map(r=>r.peer), pendingRevocations:pendingFor.all(req.phone.id).map(r=>r.peer), available:keys.all(req.phone.id).length}});
   });
   app.post('/api/v1/phones/received',auth,(req,res)=>{
     const ids=req.body?.ids;
@@ -240,6 +336,7 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
     res.json({data:true});
   });
   return {
+    processRevocations,
     issueQr(peerId, claim) {
       db.prepare('INSERT INTO phone_qr_claims(peer,claim_hash) VALUES (?,?)').run(peerId,digest(claim));
     },
@@ -262,7 +359,7 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
     recipient(id) { return typeof id==='string' && active.get(id); },
     nextKey(id) {
       const pub=keys.get(id)?.pub;
-      if (!pub) throw new Error('Откройте НЕОСЬ на iPhone для обновления ключей и повторите отправку.');
+      if (!pub) throw new Error('Откройте НЕОСЬ на устройстве для обновления ключей и повторите отправку.');
       return pub;
     },
     assign(peer,phone,server,awg=null) {
@@ -272,7 +369,36 @@ export function installPhones(app, db, requireAdmin, allowOperation, parseOwner,
           awg ? awg.server_pub_key : server.wg_public_key,awg ? sealAwg(peer,awg) : null);
     },
     status(id) {
-      return db.prepare('SELECT p.received,f.label FROM phone_profiles p JOIN phone_keys k ON p.pub=k.pub JOIN phones f ON f.id=k.phone WHERE peer=?').get(id);
+      return db.prepare('SELECT p.received,f.label,r.requested_at AS queued FROM phone_profiles p JOIN phone_keys k ON p.pub=k.pub JOIN phones f ON f.id=k.phone LEFT JOIN phone_revocations r ON r.peer=p.peer WHERE p.peer=?').get(id);
     }
   };
+}
+
+// Administrative decommissioning only. This never contacts the retired VPS.
+export function retireServer(db, serverId, confirmation, controlFile) {
+  if(!db.pragma('foreign_keys',{simple:true}))throw Error('Foreign keys required');
+  if(!/^[a-f0-9-]{36}$/.test(serverId)||!confirmation)throw Error('Invalid target');
+  const result=db.transaction(()=>{
+    const server=db.prepare('SELECT * FROM servers WHERE id=?').get(serverId);
+    if(!server || confirmation!==(server.ssh_host || server.endpoint))throw Error('Server changed');
+    const peers=db.prepare('SELECT id,user_id FROM wireguard_peers WHERE server_id=?').all(serverId);
+    const assigned=db.prepare(`SELECT p.pub,k.phone,p.peer FROM phone_profiles p JOIN phone_keys k ON k.pub=p.pub
+      JOIN wireguard_peers w ON w.id=p.peer WHERE w.server_id=?`).all(serverId);
+    const remember=db.prepare('INSERT OR IGNORE INTO phone_withdrawals(phone,peer) VALUES(?,?)');
+    for(const entry of assigned)remember.run(entry.phone,entry.peer);
+    const removed=db.prepare('DELETE FROM servers WHERE id=?').run(serverId);
+    if(removed.changes!==1 || db.prepare('SELECT 1 FROM wireguard_peers WHERE server_id=?').get(serverId))throw Error('Cascade failed');
+    const purge=db.prepare('DELETE FROM phone_keys WHERE phone=? AND pub=? AND NOT EXISTS (SELECT 1 FROM phone_profiles WHERE pub=?)');
+    for(const entry of assigned)purge.run(entry.phone,entry.pub,entry.pub);
+    const stamp=new Date().toISOString();
+    const recount=db.prepare("UPDATE users SET devices=(SELECT count(*) FROM wireguard_peers WHERE user_id=? AND status='active'),updated_at=? WHERE id=?");
+    for(const id of new Set(peers.map(p=>p.user_id).filter(Boolean)))recount.run(id,stamp,id);
+    db.prepare('INSERT INTO activity(id,kind,details,created_at) VALUES(?,?,?,?)')
+      .run(randomUUID(),'Удалён узел из реестра',server.name,stamp);
+    return {deleted:true,profiles:peers.length,deliveries:assigned.length};
+  }).immediate();
+  if(controlFile){
+    try{fs.unlinkSync(controlFile);}catch(e){if(e.code!=='ENOENT')result.keyCleanupRequired=true;}
+  }
+  return result;
 }

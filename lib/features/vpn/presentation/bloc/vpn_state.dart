@@ -3,6 +3,8 @@ part of 'vpn_bloc.dart';
 enum VPNStatus { disconnected, connecting, connected, failed }
 
 class VPNState extends Equatable {
+  static const stopError = 'Не удалось отключить VPN.';
+  static const demandError = 'Автоподключение недоступно.';
   final VPNStatus status;
   final List<VPNServer> servers;
   final VPNServer? currentServer;

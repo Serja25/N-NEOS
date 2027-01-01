@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import express from 'express';
 import Database from 'better-sqlite3';
-import {installPhones} from './provision/phones.mjs';
+import {installPhones,retireServer} from './provision/phones.mjs';
 
 test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   const db=new Database(':memory:');
@@ -16,7 +16,12 @@ test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   const app=express();
   app.use(express.json());
   const admin=(req,res,next)=>req.get('authorization')==='Bearer admin'?next():res.sendStatus(401);
-  const api=installPhones(app,db,admin,()=>true,()=>({ownerName:'Test',ownerEmail:'test@example.org'}));
+  const removed=[];
+  let offline=true;
+  const api=installPhones(app,db,admin,()=>true,()=>({ownerName:'Test',ownerEmail:'test@example.org'}),undefined,null,{
+    managed:()=>true,busy:new Set(),recount:()=>{},
+    remove:async(server,p)=>{if(offline)throw Error('offline');removed.push([server.id,p.protocol,p.id]);}
+  });
   const listener=app.listen(0,'127.0.0.1');
   t.after(()=>{ listener.close(); db.close(); });
   await new Promise(resolve=>listener.once('listening',resolve));
@@ -55,6 +60,15 @@ test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   api.assign({id:'aw',publicKey:awgPub},api.recipient(first.id),{},settings);
   const air=async phone=>(await (await fetch('http://127.0.0.1:'+listener.address().port+'/api/v1/phones/profiles',{
     headers:{authorization:'Bearer '+phone.token,'X-Neos-Awg':'1'}})).json()).data.profiles;
+  // Legacy devices can have 13 spare keys. The installed client accepts 0..8.
+  const insertKey=db.prepare('INSERT INTO phone_keys(pub,phone) VALUES (?,?)');
+  for(let i=0;i<7;i++)insertKey.run(randomBytes(32).toString('base64'),first.id);
+  const countKeys=()=>db.prepare('SELECT count(*) n FROM phone_keys WHERE phone=?').get(first.id).n;
+  assert.equal(countKeys(),15);
+  assert.equal((await list(a)).available,8);
+  assert.equal((await list(b)).available,8);
+  await request('v1/phones/received',a.token,{ids:[],publicKeys:[randomBytes(32).toString('base64')]});
+  assert.equal(countKeys(),15);
   const [delivered] = (await list(a)).profiles;
   assert.equal(delivered.server_country,'Netherlands');
   assert.equal(delivered.server_country_code,'NL');
@@ -62,12 +76,46 @@ test('one-time pairing, delivery isolation, receipt and revocation', async t=>{
   const sent=(await air(a)).find(p=>p.id==='aw');
   assert.equal(sent.endpoint,'192.0.2.1:5858');
   assert(sent.awg_box && !JSON.stringify(sent).includes(settings.psk_key));
+  await request('v1/phones/received',b.token,{ids:['aw']});
+  assert.equal(api.status('aw').received,null);
+  await request('v1/phones/received',a.token,{ids:['aw']});
+  assert(api.status('aw').received>0);
+  assert.equal((await list(a)).profiles.some(p=>p.id==='aw'),false);
   await ack(b);
   assert.equal(api.status('p').received,null);
   await ack(a);
   assert(api.status('p').received>0);
   await request('admin/phones/'+first.id,'admin',undefined,409,'DELETE');
-  db.exec("UPDATE wireguard_peers SET status='revoked'");
+  db.exec(`ALTER TABLE wireguard_peers ADD COLUMN revoked_at TEXT;
+    ALTER TABLE wireguard_peers ADD COLUMN source TEXT DEFAULT 'iphone';
+    ALTER TABLE wireguard_peers ADD COLUMN protocol TEXT DEFAULT 'wg';
+    ALTER TABLE wireguard_peers ADD COLUMN user_id TEXT DEFAULT 'u1';
+    ALTER TABLE wireguard_peers ADD COLUMN public_key TEXT;
+    UPDATE wireguard_peers SET public_key=(SELECT pub FROM phone_profiles WHERE peer=wireguard_peers.id);
+    UPDATE wireguard_peers SET protocol='awg' WHERE id='aw';`);
+  const revoke=(phone,id,status=200)=>request('v1/phones/profiles/'+id,phone.token,undefined,status,'DELETE');
+  await revoke(b,'aw',404);
+  const queue=(token,serverId,status)=>request('admin/phones/revocations/aw',token,{serverId},status);
+  await queue(a.token,'a',401);
+  await queue('admin','wrong',404);
+  assert.deepEqual(await revoke(a,'aw',202),{revoked:false,queued:true});
+  assert.equal((await air(a)).length,1);
+  assert(api.status('aw').queued);
+  assert.equal(db.prepare("SELECT status FROM wireguard_peers WHERE id='aw'").get().status,'active');
+  assert.deepEqual((await list(a)).pendingRevocations,['aw']);
+  assert.deepEqual((await list(b)).pendingRevocations,[]);
+  await queue('admin','a',202);
+  assert.equal(db.prepare('SELECT count(*) n FROM phone_revocations').get().n,1);
+  offline=false;
+  db.exec("UPDATE phone_revocations SET retry_at=0");
+  await Promise.all([api.processRevocations(),api.processRevocations()]);
+  assert.equal(api.status('aw').queued,null);
+  assert.equal(db.prepare("SELECT status FROM wireguard_peers WHERE id='aw'").get().status,'revoked');
+  await revoke(a,'aw');
+  await revoke(a,'aw');
+  assert.deepEqual((await air(a)).map(p=>p.id),['p']);
+  await revoke(a,'p');
+  assert.deepEqual(removed,[['a','awg','aw'],['a','wg','p']]);
   assert.deepEqual((await list(a)).profiles,[]);
   await request('admin/phones/'+first.id,'admin',undefined,200,'DELETE');
   await request('v1/phones/profiles',a.token,undefined,401);
@@ -163,4 +211,36 @@ test('email contacts, prior pairing, QR activation, retries and denial keep iden
   assert.deepEqual(owner().activations,[activation]);
   const again=register();
   assert.equal(again.withPhones(db.prepare('SELECT * FROM users').all()).length,4);
+  const pc=await send(secret(),{...fresh('desktop@example.org'),platform:'windows'});
+  assert.equal(pc.label,'Windows · '+pc.device);
+
+});
+
+test('retire only the confirmed offline node, leave other profiles and users intact', t=>{
+  const db=new Database(':memory:');
+  t.after(()=>db.close());
+  db.pragma('foreign_keys=ON');
+  const a='11111111-1111-1111-1111-111111111111';
+  const b='22222222-2222-2222-2222-222222222222';
+  db.exec(`CREATE TABLE servers(id TEXT PRIMARY KEY, name TEXT, ssh_host TEXT);
+    CREATE TABLE users(id TEXT PRIMARY KEY, email TEXT, devices INTEGER,updated_at TEXT);
+    CREATE TABLE activity(id TEXT PRIMARY KEY,kind TEXT,details TEXT,created_at TEXT);
+    CREATE TABLE wireguard_peers(id TEXT PRIMARY KEY,server_id TEXT REFERENCES servers(id) ON DELETE CASCADE,
+      user_id TEXT,status TEXT);
+    INSERT INTO servers VALUES('${a}','old','192.0.2.1'),('${b}','current','192.0.2.2');
+    INSERT INTO users VALUES('u','a@example.org',2,null);
+    INSERT INTO wireguard_peers VALUES('p','${a}','u','active'),('q','${b}','u','active');`);
+  installPhones(express(),db,()=>{},()=>true,()=>{});
+  db.exec(`INSERT INTO phones(id,label,owner_name,email,expires) VALUES('f','phone','owner','a@example.org',0);
+    INSERT INTO phone_keys VALUES('k1','f'),('k2','f'),('spare','f');
+    INSERT INTO phone_profiles(peer,pub,endpoint,server_key) VALUES('p','k1','x','k'),('q','k2','y','k');`);
+  assert.throws(()=>retireServer(db,a,'192.0.2.2'));
+  assert.equal(db.prepare('SELECT count(*) n FROM servers').get().n,2);
+  assert.deepEqual(retireServer(db,a,'192.0.2.1'),{deleted:true,profiles:1,deliveries:1});
+  assert.deepEqual(db.prepare('SELECT id FROM servers').pluck().all(),[b]);
+  assert.deepEqual(db.prepare('SELECT peer FROM phone_profiles').pluck().all(),['q']);
+  assert.deepEqual(db.prepare('SELECT pub FROM phone_keys ORDER BY pub').pluck().all(),['k2','spare']);
+  assert.deepEqual(db.prepare('SELECT peer FROM phone_withdrawals').pluck().all(),['p']);
+  assert.equal(db.prepare('SELECT devices FROM users').pluck().get(),1);
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
 });

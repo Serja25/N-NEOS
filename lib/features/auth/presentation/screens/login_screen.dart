@@ -29,10 +29,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _onLoginPressed() {
     if (_formKey.currentState?.validate() ?? false) {
-      context.read<AuthBloc>().add(AuthLogin(
-            email: _emailController.text.trim(),
-            password: _passwordController.text,
-          ));
+      context.read<AuthBloc>().add(
+        AuthLogin(
+          email: _emailController.text.trim(),
+          password: _passwordController.text,
+        ),
+      );
     }
   }
 
@@ -46,19 +48,12 @@ class _LoginScreenState extends State<LoginScreen> {
         listener: (context, state) {
           if (state.status == AuthStatus.authenticated) {
             context.go('/home');
-          } else if (state.error != null && state.status == AuthStatus.unauthenticated) {
+          } else if (state.error != null &&
+              state.status == AuthStatus.unauthenticated) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  state.error!,
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.coldSilver),
-                ),
-                backgroundColor: neos.graphite800,
+                content: Text(state.error!),
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                  side: BorderSide(color: neos.signalRed.withValues(alpha: 0.3)),
-                ),
               ),
             );
           }
@@ -174,7 +169,9 @@ class _LoginScreenState extends State<LoginScreen> {
       prefixIcon: const Icon(Icons.lock_outline_rounded),
       suffixIcon: IconButton(
         icon: Icon(
-          _obscurePassword ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+          _obscurePassword
+              ? Icons.visibility_off_rounded
+              : Icons.visibility_rounded,
           color: neos.coldSilverMuted,
         ),
         onPressed: () {

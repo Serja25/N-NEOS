@@ -9,9 +9,14 @@ import '../../data/vpn_service.dart';
 // MARK: - Scanline Painter (Digital Noise Background)
 
 class ScanlinePainter extends CustomPainter {
-  final double progress;
-
-  ScanlinePainter(this.progress);
+  final Animation<double>? _animation;
+  final double _progress;
+  double get progress => _animation?.value ?? _progress;
+  ScanlinePainter(this._progress) : _animation = null;
+  ScanlinePainter.live(Animation<double> animation)
+    : _animation = animation,
+      _progress = 0,
+      super(repaint: animation);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -20,18 +25,20 @@ class ScanlinePainter extends CustomPainter {
       ..strokeWidth = 1;
 
     final lineCount = (size.height / 3).floor();
+    if (lineCount == 0) return;
     final offset = (progress * 3) % 3 * (size.height / lineCount);
 
     for (int i = 0; i < lineCount; i++) {
       final y = (i * size.height / lineCount + offset) % size.height;
       final opacity = 0.01 + 0.02 * math.sin(i * 0.5 + progress * 4 * math.pi);
-      paint.color = Colors.white.withValues(alpha: opacity);
+      paint.color = Colors.white.withValues(alpha: opacity.clamp(0.0, 1.0));
       canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
     }
 
     // Horizontal glitch lines
     for (int i = 0; i < 3; i++) {
-      final y = (progress * size.height * 0.7 + i * size.height / 3) % size.height;
+      final y =
+          (progress * size.height * 0.7 + i * size.height / 3) % size.height;
       paint.color = NeosTheme.sIceBlue.withValues(alpha: 0.03);
       paint.strokeWidth = 2;
       canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
@@ -45,36 +52,79 @@ class ScanlinePainter extends CustomPainter {
 // MARK: - Particle Painter (Data Particles)
 
 class ParticlePainter extends CustomPainter {
-  final double progress;
+  final Animation<double>? _animation;
+  final double _progress;
+  double get progress => _animation?.value ?? _progress;
+  ParticlePainter(this._progress) : _animation = null;
+  ParticlePainter.live(Animation<double> animation)
+    : _animation = animation,
+      _progress = 0,
+      super(repaint: animation);
 
-  ParticlePainter(this.progress);
+  static final _dots = _generateDots();
+  static List<(double, double, double, double, double, bool)> _generateDots() {
+    final random = math.Random(42);
+    return List.generate(
+      80,
+      (_) => (
+        random.nextDouble(),
+        random.nextDouble(),
+        0.1 + random.nextDouble() * 0.3,
+        1 + random.nextDouble() * 2,
+        0.05 + random.nextDouble() * 0.15,
+        random.nextBool(),
+      ),
+    );
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final random = math.Random(42);
-    final particleCount = 80;
-
-    for (int i = 0; i < particleCount; i++) {
-      final x = random.nextDouble() * size.width;
-      final baseY = random.nextDouble() * size.height;
-      final speed = 0.1 + random.nextDouble() * 0.3;
-      final y = (baseY - progress * speed * size.height) % size.height;
-      final finalY = y < 0 ? y + size.height : y;
-
-      final size_ = 1.0 + random.nextDouble() * 2.0;
-      final opacity = 0.05 + random.nextDouble() * 0.15;
-
-      final paint = Paint()
-        ..color = (random.nextBool() ? NeosTheme.sIceBlue : NeosTheme.sElectricPurple)
-            .withValues(alpha: opacity)
-        ..style = PaintingStyle.fill;
-
-      canvas.drawCircle(Offset(x, finalY), size_, paint);
+    if (size.isEmpty) return;
+    final paint = Paint();
+    final phase = progress;
+    for (final (x, y, speed, radius, alpha, blue) in _dots) {
+      paint.color = (blue ? NeosTheme.sIceBlue : NeosTheme.sElectricPurple)
+          .withValues(alpha: alpha);
+      canvas.drawCircle(
+        Offset(x * size.width, ((y - phase * speed) % 1) * size.height),
+        radius,
+        paint,
+      );
     }
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+  bool shouldRepaint(ParticlePainter oldDelegate) => true;
+}
+
+class PortalDots extends CustomPainter {
+  final Animation<double> spin, pulse;
+  final Color color;
+  PortalDots(this.spin, this.pulse, this.color)
+    : super(repaint: Listenable.merge([spin, pulse]));
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final intensity = pulse.value;
+    if (intensity == 0) return;
+    final core = Paint()..color = color.withValues(alpha: .9 * intensity);
+    final glow = Paint()
+      ..color = color.withValues(alpha: .7 * intensity)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
+    final center = size.center(Offset.zero);
+    final phase = spin.value * math.pi;
+    for (int i = 0; i < 12; i++) {
+      final radius = 58 + 18 * math.sin(phase * 2 + i * .5);
+      final point =
+          center + Offset.fromDirection(i * math.pi / 6 + 1.5 * phase, radius);
+      canvas.drawCircle(point, 5.5, glow);
+      canvas.drawCircle(point, 2.5, core);
+    }
+  }
+
+  @override
+  bool shouldRepaint(PortalDots old) =>
+      spin != old.spin || pulse != old.pulse || color != old.color;
 }
 
 // MARK: - Orbit Segment Painter
@@ -211,7 +261,13 @@ class HolographicMapPainter extends CustomPainter {
     _drawHUD(canvas, size);
   }
 
-  void _drawWorldGrid(Canvas canvas, Size size, double cx, double cy, double radius) {
+  void _drawWorldGrid(
+    Canvas canvas,
+    Size size,
+    double cx,
+    double cy,
+    double radius,
+  ) {
     final paint = Paint()
       ..color = NeosTheme.sIceBlue.withValues(alpha: 0.08)
       ..strokeWidth = 0.5
@@ -241,7 +297,13 @@ class HolographicMapPainter extends CustomPainter {
     canvas.drawCircle(Offset(cx, cy), radius * 0.5, equatorPaint);
   }
 
-  void _drawContinents(Canvas canvas, Size size, double cx, double cy, double radius) {
+  void _drawContinents(
+    Canvas canvas,
+    Size size,
+    double cx,
+    double cy,
+    double radius,
+  ) {
     final paint = Paint()
       ..color = NeosTheme.sIceBlue.withValues(alpha: 0.12)
       ..style = PaintingStyle.fill;
@@ -249,15 +311,35 @@ class HolographicMapPainter extends CustomPainter {
     // Упрощённые контуры континентов (прямоугольники/эллипсы)
     final continents = [
       // Северная Америка
-      Rect.fromCenter(center: Offset(cx - radius * 0.7, cy - radius * 0.35), width: radius * 0.5, height: radius * 0.4),
+      Rect.fromCenter(
+        center: Offset(cx - radius * 0.7, cy - radius * 0.35),
+        width: radius * 0.5,
+        height: radius * 0.4,
+      ),
       // Южная Америка
-      Rect.fromCenter(center: Offset(cx - radius * 0.55, cy + radius * 0.2), width: radius * 0.25, height: radius * 0.5),
+      Rect.fromCenter(
+        center: Offset(cx - radius * 0.55, cy + radius * 0.2),
+        width: radius * 0.25,
+        height: radius * 0.5,
+      ),
       // Европа/Африка
-      Rect.fromCenter(center: Offset(cx + radius * 0.1, cy - radius * 0.15), width: radius * 0.45, height: radius * 0.55),
+      Rect.fromCenter(
+        center: Offset(cx + radius * 0.1, cy - radius * 0.15),
+        width: radius * 0.45,
+        height: radius * 0.55,
+      ),
       // Азия
-      Rect.fromCenter(center: Offset(cx + radius * 0.6, cy - radius * 0.25), width: radius * 0.7, height: radius * 0.5),
+      Rect.fromCenter(
+        center: Offset(cx + radius * 0.6, cy - radius * 0.25),
+        width: radius * 0.7,
+        height: radius * 0.5,
+      ),
       // Австралия
-      Rect.fromCenter(center: Offset(cx + radius * 0.6, cy + radius * 0.4), width: radius * 0.25, height: radius * 0.2),
+      Rect.fromCenter(
+        center: Offset(cx + radius * 0.6, cy + radius * 0.4),
+        width: radius * 0.25,
+        height: radius * 0.2,
+      ),
     ];
 
     for (final rect in continents) {
@@ -265,7 +347,13 @@ class HolographicMapPainter extends CustomPainter {
     }
   }
 
-  void _drawServers(Canvas canvas, Size size, double cx, double cy, double radius) {
+  void _drawServers(
+    Canvas canvas,
+    Size size,
+    double cx,
+    double cy,
+    double radius,
+  ) {
     for (final server in servers) {
       // Конвертируем lat/lon в координаты карты
       final x = cx + radius * (server.longitude / 180);
@@ -288,7 +376,9 @@ class HolographicMapPainter extends CustomPainter {
       }
 
       // Пульсация для текущего сервера
-      final pulseScale = isCurrent ? 1.0 + 0.3 * math.sin(pulseValue * 2 * math.pi) : 1.0;
+      final pulseScale = isCurrent
+          ? 1.0 + 0.3 * math.sin(pulseValue * 2 * math.pi)
+          : 1.0;
       final baseSize = isCurrent ? 14.0 : 10.0;
 
       // Внешнее свечение
@@ -322,12 +412,21 @@ class HolographicMapPainter extends CustomPainter {
           textDirection: TextDirection.ltr,
         );
         textPainter.layout();
-        textPainter.paint(canvas, Offset(x - textPainter.width / 2, y - baseSize * 2));
+        textPainter.paint(
+          canvas,
+          Offset(x - textPainter.width / 2, y - baseSize * 2),
+        );
       }
     }
   }
 
-  void _drawConnectionLines(Canvas canvas, Size size, double cx, double cy, double radius) {
+  void _drawConnectionLines(
+    Canvas canvas,
+    Size size,
+    double cx,
+    double cy,
+    double radius,
+  ) {
     if (currentServer == null) return;
 
     final serverX = cx + radius * (currentServer!.longitude / 180);
@@ -347,13 +446,19 @@ class HolographicMapPainter extends CustomPainter {
 
     // Градиентная линия
     final paint = Paint()
-      ..shader = LinearGradient(
-        colors: [
-          NeosTheme.sIceBlue.withValues(alpha: 0.6),
-          NeosTheme.sElectricPurple.withValues(alpha: 0.4),
-          NeosTheme.sIceBlue.withValues(alpha: 0.6),
-        ],
-      ).createShader(Rect.fromPoints(Offset(reactorX, reactorY), Offset(serverX, serverY)))
+      ..shader =
+          LinearGradient(
+            colors: [
+              NeosTheme.sIceBlue.withValues(alpha: 0.6),
+              NeosTheme.sElectricPurple.withValues(alpha: 0.4),
+              NeosTheme.sIceBlue.withValues(alpha: 0.6),
+            ],
+          ).createShader(
+            Rect.fromPoints(
+              Offset(reactorX, reactorY),
+              Offset(serverX, serverY),
+            ),
+          )
       ..strokeWidth = 2.5
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
@@ -387,7 +492,13 @@ class HolographicMapPainter extends CustomPainter {
     canvas.drawPath(dashPath, dashPaint);
   }
 
-  void _drawDataPulses(Canvas canvas, Size size, double cx, double cy, double radius) {
+  void _drawDataPulses(
+    Canvas canvas,
+    Size size,
+    double cx,
+    double cy,
+    double radius,
+  ) {
     if (!isOnline || currentServer == null) return;
 
     final serverX = cx + radius * (currentServer!.longitude / 180);
@@ -402,7 +513,8 @@ class HolographicMapPainter extends CustomPainter {
       final y = reactorY + (serverY - reactorY) * progress;
 
       final pulsePaint = Paint()
-        ..color = const Color(0xFFFF3366).withValues(alpha: 0.8 * (1.0 - progress))
+        ..color = const Color(0xFFFF3366)
+            .withValues(alpha: 0.8 * (1.0 - progress))
         ..style = PaintingStyle.fill;
 
       canvas.drawCircle(Offset(x, y), 4.0 * (1.0 - progress) + 2, pulsePaint);

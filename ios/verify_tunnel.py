@@ -69,15 +69,13 @@ def inspect_binary(data, present):
 def verify(read, present):
     root = EXTENSION + "/"
     app = plistlib.loads(read("Info.plist"))
-    require(app.get("NSSupportsLiveActivities") is True, "Live Activities not enabled")
-    widget_root = "PlugIns/NeosActivity.appex/"
-    widget = plistlib.loads(read(widget_root + "Info.plist"))
-    require(widget["CFBundleIdentifier"] == app["CFBundleIdentifier"] + ".NeosActivity",
-            "Live Activity bundle identifiers do not match")
-    require(widget["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension",
-            "wrong Live Activity extension type")
-    require(present(widget_root + widget["CFBundleExecutable"]), "Live Activity executable missing")
     ext = plistlib.loads(read(root + "Info.plist"))
+    for field in ("CFBundleVersion", "CFBundleShortVersionString"):
+        require(ext[field] == app[field], f"{field} differs from Runner")
+    require(not present("PlugIns/NeosActivity.appex/Info.plist"),
+            "unexpected Live Activity in the single-extension build")
+    require(app["CFBundleIdentifier"] and not app["CFBundleIdentifier"].startswith("com.example."),
+            "Runner requires a non-placeholder bundle identifier")
     require(ext["CFBundleIdentifier"] == app["CFBundleIdentifier"] + ".WireGuardTunnel",
             "bundle identifiers do not match")
     attrs = ext["NSExtension"]

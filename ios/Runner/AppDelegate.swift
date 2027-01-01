@@ -2,6 +2,41 @@ import Flutter
 import UIKit
 import NetworkExtension
 import Security
+import CryptoKit
+import UserNotifications
+
+private func shareIPA(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  guard call.method == "shareIPA",
+        let args = call.arguments as? [String: String],
+        let path = args["path"], let expected = args["sha256"],
+        let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+  else { result(FlutterMethodNotImplemented); return }
+  let file = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+  let allowed = cache.resolvingSymlinksInPath().appendingPathComponent("neos-update/NEOS.ipa")
+  guard file.path == allowed.path else {
+    result(FlutterError(code: "path", message: nil, details: nil)); return
+  }
+  DispatchQueue.global(qos: .userInitiated).async {
+    let digest = (try? Data(contentsOf: file, options: .mappedIfSafe)).map { data in
+      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+    DispatchQueue.main.async {
+      guard digest == expected, UIApplication.shared.applicationState == .active,
+            let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+              .first(where: { $0.activationState == .foregroundActive }),
+            var presenter = scene.keyWindow?.rootViewController else {
+        result(FlutterError(code: "verify", message: nil, details: nil)); return
+      }
+      while let next = presenter.presentedViewController { presenter = next }
+      let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+      sheet.popoverPresentationController?.sourceView = presenter.view
+      sheet.popoverPresentationController?.sourceRect = CGRect(x: presenter.view.bounds.midX,
+        y: presenter.view.bounds.midY, width: 1, height: 1)
+      sheet.completionWithItemsHandler = { _, done, _, _ in result(done) }
+      presenter.present(sheet, animated: true)
+    }
+  }
+}
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -9,44 +44,15 @@ import Security
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    let didLaunch = super.application(application, didFinishLaunchingWithOptions: launchOptions)
-    if #available(iOS 16.2, *) {
-      Task { @MainActor in NeosLiveActivityController.shared.start() }
-    }
-    return didLaunch
+    UNUserNotificationCenter.current().delegate = self
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    if #available(iOS 16.2, *),
-       let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NeosLiveActivity") {
-      FlutterMethodChannel(name: "neos/live_activity", binaryMessenger: registrar.messenger())
-        .setMethodCallHandler { call, result in
-          Task { @MainActor in
-            let controller = NeosLiveActivityController.shared
-            switch call.method {
-            case "getEnabled":
-              result(controller.isEnabled)
-            case "setEnabled":
-              guard let enabled = call.arguments as? Bool else {
-                result(FlutterError(code: "invalid_argument", message: nil, details: nil))
-                return
-              }
-              controller.setEnabled(enabled)
-              result(controller.isEnabled)
-            case "beginManualDisconnect":
-              controller.beginManualDisconnect()
-              result(true)
-            case "finishManualDisconnect":
-              await controller.finishManualDisconnect(stopped: call.arguments as? Bool ?? false)
-              result(true)
-            default:
-              result(FlutterMethodNotImplemented)
-            }
-          }
-        }
-    }
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NeosReset") else { return }
+    FlutterMethodChannel(name: "neos/updates", binaryMessenger: registrar.messenger())
+      .setMethodCallHandler { call, result in shareIPA(call, result: result) }
     FlutterMethodChannel(name: "neos/reset", binaryMessenger: registrar.messenger())
       .setMethodCallHandler { call, result in
         guard call.method == "clear" else { result(FlutterMethodNotImplemented); return }

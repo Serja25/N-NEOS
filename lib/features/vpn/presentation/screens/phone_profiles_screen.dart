@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/phone_profiles.dart';
 import '../../data/vpn_service.dart';
+import 'server_picker.dart';
 
 enum ProfileMenuAction { reset }
 
@@ -17,7 +18,7 @@ class PhoneProfilesScreen extends StatefulWidget {
 
 class _PhoneProfilesScreenState extends State<PhoneProfilesScreen> {
   bool get _scanned => widget.qrProfile != null;
-  late final _saved = VPNService.savedQr();
+
   @override
   Widget build(BuildContext context) {
     final inbox = widget.inbox;
@@ -69,32 +70,6 @@ class _PhoneProfilesScreenState extends State<PhoneProfilesScreen> {
                   icon: const Icon(Icons.refresh),
                   label: Text(tr('Обновить профили', 'Refresh profiles')),
                 ),
-                if (inbox.profiles.isEmpty && !inbox.busy)
-                  Text(
-                    tr(
-                      'Пока нет профилей. Попросите администратора отправить профиль на этот iPhone.',
-                      'No profiles yet. Ask your administrator to send one to this iPhone.',
-                    ),
-                  ),
-                for (final profile in inbox.profiles)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(profile['name'] as String),
-                    subtitle: Text(
-                      "${profile['awg'] == null ? 'WG' : 'AWG'} · ${profile['server']} · ${profile['endpoint']}",
-                    ),
-                    leading: const Icon(
-                      Icons.vpn_key_outlined,
-                      color: Color(0xffbc8aff),
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: inbox.busy
-                        ? null
-                        : () => Navigator.pop(
-                            context,
-                            inbox.configuration(profile),
-                          ),
-                  ),
               ],
               if (inbox.message != null)
                 Padding(
@@ -106,21 +81,7 @@ class _PhoneProfilesScreenState extends State<PhoneProfilesScreen> {
                 ),
               if (!_scanned) ...[
                 const Divider(height: 26),
-                FutureBuilder<String?>(
-                  future: _saved,
-                  builder: (context, snapshot) => snapshot.hasData
-                      ? ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            tr('Сохранённый QR-профиль', 'Saved QR profile'),
-                          ),
-                          leading: const Icon(Icons.history),
-                          onTap: inbox.busy
-                              ? null
-                              : () => Navigator.pop(context, snapshot.data),
-                        )
-                      : const SizedBox.shrink(),
-                ),
+                ServerRows(inbox),
                 const SizedBox(height: 18),
                 Text(
                   tr(
@@ -179,6 +140,7 @@ class _PanelRegistrationState extends State<PanelRegistration> {
 
   Widget _registration(PhoneProfiles inbox) {
     final hasReceipt = widget.qrProfile?.contains('# NEOS-QR:') ?? false;
+    final label = VPNService.profileLabel(widget.qrProfile ?? '');
     return Form(
       key: _form,
       child: Column(
@@ -191,6 +153,7 @@ class _PanelRegistrationState extends State<PanelRegistration> {
             style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 10),
+          if (label != null) ...[Text(label), const SizedBox(height: 10)],
           if (!inbox.paired) ...[
             Text(
               tr(

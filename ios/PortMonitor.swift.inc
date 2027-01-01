@@ -2,19 +2,14 @@
   private var portTimer: DispatchSourceTimer?
   private var portGeneration = 0
   private var selection = PortSelection()
+  private var activeKind: UInt8 = 0
   private var currentRoute = 0
-  private var activeProtocol: String?
   private var checkingPort = false
   private var retries = 0
-
-  private func recordActiveProtocol(_ value: String) {
-    portQueue.sync { activeProtocol = value }
-  }
 
   private func stopPortSelection() {
     portQueue.sync {
       portGeneration += 1
-      activeProtocol = nil
       portTimer?.cancel()
       portTimer = nil
       checkingPort = false
@@ -62,14 +57,13 @@
               self?.portQueue.async { [weak self] in
                 guard let self = self, self.portGeneration == generation else { return }
                 if error != nil { self.checkingPort = false; return }
-                self.activeProtocol = nil
                 self.adapter.start(tunnelConfiguration: target) { [weak self] failure in
                   self?.portQueue.async { [weak self] in
                     guard let self = self, self.portGeneration == generation else { return }
                     self.selection = PortSelection(retries: self.retries)
                     if failure == nil {
+                      self.activeKind = target.interface.neosParameters.isEmpty ? 1 : 2
                       self.currentRoute = next
-                      self.activeProtocol = target.interface.neosParameters.isEmpty ? "wg" : "awg"
                       self.checkingPort = false
                       return
                     }
@@ -77,11 +71,7 @@
                       self?.portQueue.async { [weak self] in
                         guard let self = self, self.portGeneration == generation else { return }
                         self.checkingPort = false
-                        if let reason = restoreError {
-                          self.cancelTunnelWithError(reason)
-                        } else {
-                          self.activeProtocol = previous.interface.neosParameters.isEmpty ? "wg" : "awg"
-                        }
+                        if let reason = restoreError { self.cancelTunnelWithError(reason) }
                       }
                     }
                   }

@@ -26,9 +26,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   void _onSubmitPressed() {
     if (_formKey.currentState?.validate() ?? false) {
-      context.read<AuthBloc>().add(AuthForgotPassword(
-            email: _emailController.text.trim(),
-          ));
+      context.read<AuthBloc>().add(
+        AuthForgotPassword(email: _emailController.text.trim()),
+      );
     }
   }
 
@@ -43,31 +43,21 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           if (state.passwordResetStatus == PasswordResetStatus.success) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  'Инструкции для сброса отправлены на email',
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.voidBlack),
+                content: Text('Инструкции для сброса отправлены на email'),
+                backgroundColor: Color.alphaBlend(
+                  neos.successGreen.withValues(alpha: .21),
+                  const Color(0xef202430),
                 ),
-                backgroundColor: neos.successGreen,
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                ),
               ),
             );
             context.go('/login');
-          } else if (state.error != null && state.passwordResetStatus == PasswordResetStatus.failure) {
+          } else if (state.error != null &&
+              state.passwordResetStatus == PasswordResetStatus.failure) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  state.error!,
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.coldSilver),
-                ),
-                backgroundColor: neos.graphite800,
+                content: Text(state.error!),
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                  side: BorderSide(color: neos.signalRed.withValues(alpha: 0.3)),
-                ),
               ),
             );
           }

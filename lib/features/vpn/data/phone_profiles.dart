@@ -1,4 +1,7 @@
+import 'country_names.dart';
 import 'vpn_server_location.dart';
+
+import 'package:path_provider/path_provider.dart';
 
 import 'package:neos/core/appearance.dart';
 
@@ -48,8 +51,50 @@ class PhoneProfiles extends ChangeNotifier {
     return text == null ? null : jsonDecode(text) as Map<String, dynamic>;
   }
 
+  final _countries = <String, String>{};
+  static const _countryKey = 'neos.countryOverrides.v1';
+  static String _host(String endpoint) =>
+      Uri.tryParse('vpn://$endpoint')?.host.toLowerCase() ?? '';
+  String? overrideFor(String endpoint) => _countries[_host(endpoint)];
+  Future<void> setCountry(String endpoint, String code) async {
+    final host = _host(endpoint);
+    if (host.isEmpty || (code.isNotEmpty && !countryNames.containsKey(code))) {
+      throw const FormatException();
+    }
+    final next = {..._countries};
+    if (code.isEmpty) {
+      next.remove(host);
+    } else {
+      next[host] = code;
+    }
+    await _storage.write(key: _countryKey, value: jsonEncode(next));
+    _countries
+      ..clear()
+      ..addAll(next);
+    notifyListeners();
+  }
+
+  // Resolve only profiles already saved on this device. No network request.
+  Future<void> loadCached() async {
+    _vault ??= await _read(_vaultKey);
+    try {
+      final values = await _read(_countryKey);
+      if (values != null) {
+        for (final e in values.entries) {
+          if (countryNames.containsKey(e.value)) {
+            _countries[e.key] = e.value as String;
+          }
+        }
+      }
+    } on FormatException {
+      /* A damaged label must not block profile sync. */
+    }
+  }
+
   Future<void> _save(Map<String, dynamic> value) async {
-    await _storage.write(key: _vaultKey, value: jsonEncode(value));
+    final encoded = jsonEncode(value);
+    if (_vault != null && jsonEncode(_vault) == encoded) return;
+    await _storage.write(key: _vaultKey, value: encoded);
     _vault = value;
   }
 
@@ -149,7 +194,7 @@ class PhoneProfiles extends ChangeNotifier {
         );
         return false;
       }
-      _vault ??= await _read(_vaultKey);
+      await loadCached();
       final receipt = qrProfile == null ? null : qrReceipt(qrProfile);
       final normalized = (address ?? '').trim().toLowerCase();
       final initial = _vault == null;
@@ -253,6 +298,52 @@ class PhoneProfiles extends ChangeNotifier {
     return false;
   }
 
+  Future<File> downloadAppUpdate(
+    int build,
+    int size,
+    void Function(int, int) progress,
+  ) async {
+    final token = _vault?['token'] as String?;
+    if (token == null ||
+        Uri.parse(_api.options.baseUrl).scheme != 'https' ||
+        size <= 0 ||
+        size > 250 * 1024 * 1024) {
+      throw const FormatException();
+    }
+    final dir = Directory(
+      '${(await getTemporaryDirectory()).path}/neos-update',
+    );
+    await dir.create(recursive: true);
+    final file = File(
+      '${dir.path}/${Platform.isIOS ? 'NEOS.ipa' : 'release.apk'}',
+    );
+    final cancel = CancelToken();
+    await _api.download(
+      Platform.isIOS ? 'ios-update/$build' : 'update/$build',
+      file.path,
+      cancelToken: cancel,
+      options: Options(
+        headers: {'Authorization': 'Bearer $token'},
+        followRedirects: false,
+        receiveTimeout: const Duration(minutes: 3),
+      ),
+      onReceiveProgress: (current, total) {
+        if (current > size || total > size) {
+          cancel.cancel();
+        } else {
+          progress(current, size);
+        }
+      },
+    );
+    if (await file.length() != size) throw const FormatException();
+    return file;
+  }
+
+  Map<String, dynamic>? androidUpdate;
+  Map<String, dynamic>? iosUpdate;
+  Map<String, dynamic>? get appUpdate =>
+      Platform.isIOS ? iosUpdate : androidUpdate;
+
   Future<void>? _syncing;
   Future<void> sync({String? code}) {
     if (busy) return _syncing ?? Future<void>.value();
@@ -269,7 +360,7 @@ class PhoneProfiles extends ChangeNotifier {
       if (Uri.parse(_api.options.baseUrl).scheme != 'https') {
         throw const FormatException();
       }
-      _vault ??= await _read(_vaultKey);
+      await loadCached();
       if (_vault == null && code != null) {
         final normalized = code.toUpperCase().replaceAll(RegExp(r'[\s-]'), '');
         if (!RegExp(r'^[A-F0-9]{12}$').hasMatch(normalized)) {
@@ -308,6 +399,10 @@ class PhoneProfiles extends ChangeNotifier {
         },
       );
       final response = await _api.get('profiles', options: options);
+      final ios = response.data['data']['iosUpdate'];
+      iosUpdate = ios is Map<String, dynamic> ? ios : null;
+      final meta = response.data['data']['androidUpdate'];
+      androidUpdate = meta is Map<String, dynamic> ? meta : null;
       final received = List<Map<String, dynamic>>.from(
         response.data['data']['profiles'] as List,
       );
@@ -323,17 +418,30 @@ class PhoneProfiles extends ChangeNotifier {
         }
       }
       final available = response.data['data']['available'] as int? ?? 8;
-      if (available < 0 || available > 8) throw const FormatException();
+      if (available < 0) throw const FormatException();
       final extra = available < 4
           ? await _newKeys(8 - available)
           : <String, String>{};
+      final keys = Map<String, String>.from(current['keys'] as Map);
+      final removed = <String>{};
+      for (final field in ['withdrawn', 'pendingRevocations']) {
+        final ids = response.data['data'][field];
+        if (ids is List) removed.addAll(ids.whereType<String>());
+      }
+      final retainedKeys = received.map((p) => p['pub']).toSet();
+      for (final previous in profiles) {
+        if (removed.contains(previous['id']) &&
+            !retainedKeys.contains(previous['pub'])) {
+          keys.remove(previous['pub']);
+        }
+      }
       await _save({
         ...current,
         if (response.data['data']['email'] is String)
           'email': response.data['data']['email'],
         if (response.data['data']['device'] is String)
           'device': response.data['data']['device'],
-        'keys': {...Map<String, String>.from(current['keys'] as Map), ...extra},
+        'keys': {...keys, ...extra},
         'profiles': received,
       });
       final added = received.where((p) => !oldIds.contains(p['id'])).length;
@@ -381,7 +489,7 @@ class PhoneProfiles extends ChangeNotifier {
       }
     } catch (_) {
       message = tr(
-        'Не удалось сохранить профили на iPhone. Повторите позже.',
+        'Не удалось сохранить профили на устройстве. Повторите позже.',
         'Could not save profiles. Try again later.',
       );
     } finally {
@@ -435,8 +543,8 @@ class PhoneProfiles extends ChangeNotifier {
 
   static VpnServerLocation? profileLocation(Map<String, dynamic> profile) =>
       VpnServerLocation.read({
-        'country': profile['server_country'],
-        'code': profile['server_country_code'],
+        'country': profile['server_country'] ?? profile['country'],
+        'code': profile['server_country_code'] ?? profile['country_code'],
       });
 
   VpnServerLocation? locationForServer(String endpoint, String serverKey) {
@@ -449,6 +557,74 @@ class PhoneProfiles extends ChangeNotifier {
       }
     }
     return null;
+  }
+
+  static String revokeError(Object error) {
+    final status = error is DioException ? error.response?.statusCode : null;
+    return switch (status) {
+      401 => tr(
+        'Привязка телефона отключена. Проверьте раздел «Веб-панель».',
+        'Device unlinked. Check Web panel settings.',
+      ),
+      404 => tr(
+        'Панель не нашла профиль этого телефона. Обновите список.',
+        'Profile not found for this device. Refresh the list.',
+      ),
+      409 => tr(
+        'Отзыв сейчас недоступен. Проверьте управление узлом в панели или повторите позже.',
+        'Revocation unavailable. Check node management or retry later.',
+      ),
+      429 => tr(
+        'Слишком много попыток. Повторите через минуту.',
+        'Too many attempts. Retry in a minute.',
+      ),
+      502 => tr(
+        'Панель получила запрос, но не подтвердила отзыв на VPN-сервере. Профиль сохранён.',
+        'The panel received the request but could not confirm VPN revocation. Profile kept.',
+      ),
+      _ => tr(
+        'Нет подтверждения от панели. Обновите список профилей и повторите.',
+        'No confirmation from the panel. Refresh profiles and retry.',
+      ),
+    };
+  }
+
+  Future<bool> revoke(String id) async {
+    await _syncing;
+    final current = _vault;
+    if (busy || current == null || !profiles.any((p) => p['id'] == id)) {
+      throw StateError('Profile unavailable');
+    }
+    busy = true;
+    message = null;
+    notifyListeners();
+    try {
+      final response = await _api.delete(
+        'profiles/${Uri.encodeComponent(id)}',
+        options: Options(
+          headers: {'Authorization': 'Bearer ${current['token']}'},
+        ),
+      );
+      final result = response.data['data'];
+      final queued =
+          response.statusCode == 202 &&
+          result['queued'] == true &&
+          result['revoked'] == false;
+      if (!queued && result['revoked'] != true) {
+        throw const FormatException();
+      }
+      final kept = profiles.where((p) => p['id'] != id).toList();
+      final keys = Map<String, String>.from(current['keys'] as Map);
+      final removedKey = profiles.firstWhere((p) => p['id'] == id)['pub'];
+      if (!kept.any((p) => p['pub'] == removedKey)) {
+        keys.remove(removedKey);
+      }
+      await _save({...current, 'profiles': kept, 'keys': keys});
+      return queued;
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
   }
 
   String configuration(Map<String, dynamic> p) {

@@ -10,10 +10,7 @@ import '../bloc/auth_bloc.dart';
 class ResetPasswordScreen extends StatefulWidget {
   final String token;
 
-  const ResetPasswordScreen({
-    super.key,
-    required this.token,
-  });
+  const ResetPasswordScreen({super.key, required this.token});
 
   @override
   State<ResetPasswordScreen> createState() => _ResetPasswordScreenState();
@@ -35,10 +32,12 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
 
   void _onSubmitPressed() {
     if (_formKey.currentState?.validate() ?? false) {
-      context.read<AuthBloc>().add(AuthResetPassword(
-            token: widget.token,
-            newPassword: _passwordController.text,
-          ));
+      context.read<AuthBloc>().add(
+        AuthResetPassword(
+          token: widget.token,
+          newPassword: _passwordController.text,
+        ),
+      );
     }
   }
 
@@ -53,31 +52,21 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
           if (state.passwordResetStatus == PasswordResetStatus.success) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  'Пароль успешно изменен',
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.voidBlack),
+                content: Text('Пароль успешно изменен'),
+                backgroundColor: Color.alphaBlend(
+                  neos.successGreen.withValues(alpha: .21),
+                  const Color(0xef202430),
                 ),
-                backgroundColor: neos.successGreen,
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                ),
               ),
             );
             context.go('/login');
-          } else if (state.error != null && state.passwordResetStatus == PasswordResetStatus.failure) {
+          } else if (state.error != null &&
+              state.passwordResetStatus == PasswordResetStatus.failure) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  state.error!,
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.coldSilver),
-                ),
-                backgroundColor: neos.graphite800,
+                content: Text(state.error!),
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                  side: BorderSide(color: neos.signalRed.withValues(alpha: 0.3)),
-                ),
               ),
             );
           }
@@ -163,7 +152,9 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       prefixIcon: const Icon(Icons.lock_outline_rounded),
       suffixIcon: IconButton(
         icon: Icon(
-          _obscurePassword ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+          _obscurePassword
+              ? Icons.visibility_off_rounded
+              : Icons.visibility_rounded,
           color: neos.coldSilverMuted,
         ),
         onPressed: () {
@@ -196,7 +187,9 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       prefixIcon: const Icon(Icons.lock_outline_rounded),
       suffixIcon: IconButton(
         icon: Icon(
-          _obscureConfirmPassword ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+          _obscureConfirmPassword
+              ? Icons.visibility_off_rounded
+              : Icons.visibility_rounded,
           color: neos.coldSilverMuted,
         ),
         onPressed: () {

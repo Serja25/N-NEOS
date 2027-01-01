@@ -49,3 +49,14 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+/graphify-out/
+*.dpapi
+.env
+.env.*
+!.env.example
+*.msi
+*.ipa
+*.apk
+node_modules/
+/desktop/out/

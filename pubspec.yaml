@@ -1,7 +1,7 @@
 name: neos
 description: НЕОСЬ — Доступ к иному уровню. Секретная технологическая организация.
 publish_to: 'none'
-version: 1.0.0+4
+version: 1.0.15+31
 
 environment:
   sdk: '>=3.13.0 <4.0.0'
@@ -93,10 +93,18 @@ dev_dependencies:
   injectable_generator: ^3.1.4
   flutter_gen_runner: ^5.15.1
 
+# Flags are loaded by ISO code. DO, IN and IS are Dart keywords.
+flutter_gen:
+  assets:
+    exclude:
+      - assets/flags/**
+
 flutter:
   uses-material-design: true
   generate: true
 
+  assets:
+    - assets/flags/
   fonts:
     - family: SpaceGrotesk
       fonts:

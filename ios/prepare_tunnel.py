@@ -53,23 +53,12 @@ def patch_host(text):
     text = text.replace("    Self.upRequested = false\n", "")
     text = text.replace("              self.tunnelWanted(manager, options)\n", "")
     text = text.replace("    tunnelWanted(nil, nil)\n", "")
-    text = text.replace('    if let preshared = args["presharedKey"]', """    if let awg = args["neosAwg"] as? [String: Any], let mode = args["neosMode"] as? String {
+    text = text.replace('    if let preshared = args["presharedKey"]', """    if args["directRU"] as? Bool == true { options["directRU"] = NSNumber(value: true) }
+    if let awg = args["neosAwg"] as? [String: Any], let mode = args["neosMode"] as? String {
       options["neosAwg"] = awg as NSDictionary
       options["neosMode"] = mode as NSString
     }
     if let preshared = args["presharedKey"]""")
-    text = text.replace('    case "state":', """    case "neosActiveProtocol":
-      loadManager { manager, _ in
-        guard let session = manager?.connection as? NETunnelProviderSession,
-              session.status == .connected else { result(nil); return }
-        do {
-          try session.sendProviderMessage(Data("neos.active-protocol".utf8)) { response in
-            let active = response.flatMap { String(data: $0, encoding: .utf8) }
-            DispatchQueue.main.async { result(active) }
-          }
-        } catch { result(nil) }
-      }
-    case "state":""", 1)
     # Only an explicit up may enable our profile. A late start must never
     # reclaim the VPN after down or a switch in iOS Settings.
     text = text.replace("  private func up(", "  private var requestID = 0\n\n  private func up(")
@@ -90,7 +79,7 @@ def patch_host(text):
     text = text.replace("            if reached {", """            guard self.requestID == token else { result(false); return }
             if reached {""")
     text = remove_region(text, "  private func down(", "  private func stop(")
-    text = text.replace("  private func stop(", """  private func down(_ result: @escaping FlutterResult) {
+    text = text.replace("  private func stop(", """  private func down(_ result: @escaping FlutterResult, preserve: Bool = false) {
     requestID += 1
     let token = requestID
     loadManager { [weak self] manager, error in
@@ -105,10 +94,11 @@ def patch_host(text):
           result(FlutterError(code: "stop_timeout", message: "VPN stop timed out", details: nil))
           return
         }
+        if preserve { result(true); return }
         let proto = manager.protocolConfiguration as? NETunnelProviderProtocol
-        let hasResumeID = proto?.providerConfiguration?["neosResumeID"] != nil
-        guard manager.isEnabled || manager.isOnDemandEnabled || hasResumeID else { result(true); return }
-        if let proto = proto, hasResumeID {
+        let hasID = proto?.providerConfiguration?["neosResumeID"] != nil
+        guard manager.isEnabled || manager.isOnDemandEnabled || hasID else { result(true); return }
+        if let proto = proto, hasID {
           proto.providerConfiguration = nil
           manager.protocolConfiguration = proto
         }
@@ -124,25 +114,84 @@ def patch_host(text):
   }
 
   private func stop(""")
+    # Keep startup timing passive.
+    text = text.replace("  private var requestID = 0", """  private var startTiming = [String: Int]()
+  private var requestID = 0""")
+    text = text.replace('    case "state":', """    case "neosStartTiming":
+      result(startTiming)
+    case "state":""", 1)
+    text = text.replace("    let token = requestID", """    let nativeUp = DispatchTime.now().uptimeNanoseconds
+    startTiming = ["received": Int(Date().timeIntervalSince1970 * 1000)]
+    let token = requestID""", 1)
+    text = text.replace("            try manager.connection.startVPNTunnel(options: options)", """            let begin = DispatchTime.now().uptimeNanoseconds
+            self.startTiming["before"] = Int((begin - nativeUp) / 1_000_000)
+            defer {
+              self.startTiming["call"] = Int((DispatchTime.now().uptimeNanoseconds - begin) / 1_000_000)
+            }
+            try manager.connection.startVPNTunnel(options: options)""")
+    # Reuse the status manager. No messages during VPN startup or shutdown.
+    text = text.replace('    case "state":', """    case "neosPause":
+      down(result, preserve: true)
+    case "neosState":
+      loadManager { manager, _ in
+        guard let session = manager?.connection as? NETunnelProviderSession else {
+          result("down")
+          return
+        }
+        switch session.status {
+        case .connected:
+          if let fixed = self.fixedMode, self.startedSession === session {
+            result("up:" + fixed)
+            return
+          }
+          var completed = false
+          let finish: (String) -> Void = { state in
+            guard !completed else { return }
+            completed = true
+            result(state)
+          }
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { finish("up") }
+          self.readQueue.async {
+            do {
+              try session.sendProviderMessage(Data([20])) { response in
+                let state = response == Data([1]) ? "up:wg" : response == Data([2]) ? "up:awg" : "up"
+                DispatchQueue.main.async { finish(state) }
+              }
+            } catch {
+              DispatchQueue.main.async { finish("up") }
+            }
+          }
+        case .connecting, .reasserting: result("connecting")
+        default: result("down")
+        }
+      }
+    case "state":""", 1)
+    text = text.replace("  private var requestID = 0", """  private let readQueue = DispatchQueue(label: "neos.read-protocol")
+  private weak var startedSession: NEVPNConnection?
+  private var fixedMode: String?
+  private var requestID = 0""", 1)
+    text = text.replace("            try manager.connection.startVPNTunnel(options: options)", """            try manager.connection.startVPNTunnel(options: options)
+            self.startedSession = manager.connection
+            let requested = options["neosMode"] as? String ?? "wg"
+            self.fixedMode = requested == "auto" ? nil : requested""", 1)
     return text.replace("    proto.serverAddress = name",
                         '    proto.serverAddress = name\n    proto.disconnectOnSleep = false\n    proto.providerConfiguration = ["neosResumeID": UUID().uuidString]')
 
 
 def patch_provider(text):
-    resume = (ROOT / "ios/ControlCenter.swift.inc").read_text(encoding="utf-8")
-    text = remove_region(text, "/// Everything comes in", "open class WireGuardTunnelProvider")
-    text = text.replace("import Foundation", "import Foundation\nimport Security", 1)
-    text = text.replace("  open override func startTunnel(", resume + "\n  open override func startTunnel(")
-    text = text.replace("    guard let config = Self.configuration(from: options) else {", """    let fromApp = options?["privateKey"] != nil
-    let options = fromApp ? options : restoredTunnel()
-    guard let config = Self.configuration(from: options) else {""")
     # iOS suspends Runner normally. Only NetworkExtension owns the tunnel.
     text = remove_region(text, "  /// The app pings", "  private let log")
     text = remove_region(text, "  private let watchdogQueue", "  private lazy var adapter")
+    resume = (ROOT / "ios/ControlCenter.swift.inc").read_text(encoding="utf-8")
+    text = text.replace("import Foundation", "import Foundation\nimport Security", 1)
+    text = text.replace("  open override func startTunnel(", resume + "\n  open override func startTunnel(", 1)
+    text = text.replace("    guard let config = Self.configuration(from: options) else {", """    let fromApp = options?["privateKey"] != nil
+    let options = fromApp ? options : restoredTunnel()
+    guard let config = Self.configuration(from: options) else {""", 1)
     monitor = (ROOT / "ios/PortMonitor.swift.inc").read_text(encoding="utf-8")
     selector = (ROOT / "ios/PortSelection.swift").read_text(encoding="utf-8")
-    text = text.replace("        self?.startWatchdog()", """        self?.recordActiveProtocol(mode == "awg" ? "awg" : "wg")
-        if fromApp, let saved = options { self?.rememberTunnel(saved) }
+    text = text.replace("        self?.startWatchdog()", """        if fromApp, let saved = options { self?.rememberTunnel(saved) }
+        self?.portQueue.async { [weak self] in self?.activeKind = mode == "awg" ? 2 : 1 }
         if mode != "awg" {
           self?.monitorPorts(config, address: address, awg: alternate)
         }""")
@@ -159,6 +208,7 @@ def patch_provider(text):
       }
       var iface = parsed.interface
       iface.neosParameters = fields
+      iface.neosDirectRU = config.interface.neosDirectRU
       candidate = TunnelConfiguration(name: "AmneziaWG", interface: iface, peers: parsed.peers)
     }
     let alternate = candidate
@@ -167,15 +217,17 @@ def patch_provider(text):
     text = remove_region(text, "    watchdogQueue.sync {", "    adapter.stop {")
     text = text.replace("    adapter.stop {", "    stopPortSelection()\n    adapter.stop {")
     text = remove_region(text, "  open override func handleAppMessage(", "  private static func configuration(")
+    text = text.replace("  private lazy var adapter", monitor + "\n  private lazy var adapter")
     text = text.replace("  private static func configuration(", """  open override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)? = nil) {
-    guard messageData == Data("neos.active-protocol".utf8) else { completionHandler?(nil); return }
+    guard messageData == Data([20]) else { completionHandler?(nil); return }
     portQueue.async {
-      completionHandler?(self.activeProtocol.map { Data($0.utf8) })
+      completionHandler?(Data([self.activeKind]))
     }
   }
 
   private static func configuration(""", 1)
-    text = text.replace("  private lazy var adapter", monitor + "\n  private lazy var adapter")
+    text = text.replace("    interface.addresses = addresses",
+                        '    interface.neosDirectRU = options["directRU"] as? Bool == true\n    interface.addresses = addresses')
     return text + "\n" + selector
 
 
@@ -185,15 +237,18 @@ def check_sources(host, provider):
                  "willTerminateNotification", "didBecomeActiveNotification")
     if any(value in host + provider.replace("self.cancelTunnelWithError(reason)", "") for value in forbidden):
         raise SystemExit("VPN is still coupled to the application lifecycle.")
+    if 'options["directRU"]' not in host or 'interface.neosDirectRU = options' not in provider:
+        raise SystemExit("Missing direct routing preference")
     if not all(value in host for value in (
         'options["neosAwg"]', "manager.isEnabled = false", "manager.isOnDemandEnabled = false",
-        "neosResumeID", "let token = requestID", "guard self.requestID == token, manager.isEnabled",
-        'case "neosActiveProtocol":', "sendProviderMessage(",
+        "let token = requestID", "guard self.requestID == token, manager.isEnabled",
+        'case "neosPause":', 'if preserve { result(true); return }', 'proto.providerConfiguration = nil',
+        'proto.providerConfiguration = ["neosResumeID": UUID().uuidString]',
         "proto.disconnectOnSleep = false", 'case "down":', "self.stop(manager.connection)",
         "connection.stopVPNTunnel()", "connection.startVPNTunnel(options: options)",
     )) or not all(value in provider for value in (
-        "fromApp ? options : restoredTunnel()", "self?.rememberTunnel(saved)",
-        "self?.monitorPorts(config,", "stopPortSelection()\n    adapter.stop", "struct PortSelection", "iface.neosParameters = fields",
+        "import Security", "fromApp ? options : restoredTunnel()", "self?.rememberTunnel(saved)",
+        "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly", "self?.monitorPorts(config,", "stopPortSelection()\n    adapter.stop", "struct PortSelection", "iface.neosParameters = fields",
         "adapter.start(", "adapter.stop {", "completionHandler(error)", "completionHandler()",
     )):
         raise SystemExit("Incomplete iOS tunnel implementation.")
@@ -232,9 +287,32 @@ def prepare(root):
 
 def configure_engine(root):
     kit = root / "ios/WireGuardTunnelKit/Sources/WireGuardKit"
+    import ipaddress
+    nets = (root / "assets/routing/ru-routes.txt").read_text(encoding="ascii").splitlines()
+    if not 8500 < len(nets) < 16000 or not all(ipaddress.ip_network(n).is_global for n in nets):
+        raise SystemExit("Invalid RU route snapshot")
+    literal = "\\n".join(nets)
+    routes = r"""
+        if tunnelConfiguration.interface.neosDirectRU {
+            var direct4 = [NEIPv4Route]()
+            var direct6 = [NEIPv6Route]()
+            for token in "__RULES__".split(separator: "\n") {
+                guard let range = IPAddressRange(from: String(token)) else { continue }
+                if range.address is IPv4Address {
+                    direct4.append(NEIPv4Route(destinationAddress: "\(range.address)", subnetMask: "\(range.subnetMask())"))
+                } else {
+                    direct6.append(NEIPv6Route(destinationAddress: "\(range.address)", networkPrefixLength: NSNumber(value: range.networkPrefixLength)))
+                }
+            }
+            ipv4Settings.excludedRoutes = direct4
+            ipv6Settings.excludedRoutes = direct6
+            networkSettings.ipv4Settings = ipv4Settings
+        }
+        networkSettings.ipv6Settings = ipv6Settings""".replace("__RULES__", literal)
     replacements = [
+        ("PacketTunnelSettingsGenerator.swift", "        networkSettings.ipv6Settings = ipv6Settings", routes),
         ("InterfaceConfiguration.swift", "    public var privateKey: PrivateKey",
-         "    public var neosParameters: [String: String] = [:]\n    public var privateKey: PrivateKey"),
+         "    public var neosDirectRU = false\n    public var neosParameters: [String: String] = [:]\n    public var privateKey: PrivateKey"),
         ("PacketTunnelSettingsGenerator.swift", "        if let listenPort = tunnelConfiguration.interface.listenPort {",
          r"""        let parameters = tunnelConfiguration.interface.neosParameters
         for key in parameters.keys.sorted() {

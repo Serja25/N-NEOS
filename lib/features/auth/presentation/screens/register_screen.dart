@@ -43,26 +43,29 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (!_agreeToTerms) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              'Необходимо согласиться с условиями',
-              style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.voidBlack),
+            content: Text('Необходимо согласиться с условиями'),
+            backgroundColor: Color.alphaBlend(
+              neos.signalRed.withValues(alpha: .21),
+              const Color(0xef202430),
             ),
-            backgroundColor: neos.signalRed,
             behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(neos.radiusLg),
-            ),
           ),
         );
         return;
       }
-      context.read<AuthBloc>().add(AuthRegister(
-            email: _emailController.text.trim(),
-            password: _passwordController.text,
-            name: _nameController.text.trim(),
-            phone: _phoneController.text.trim().isEmpty ? null : _phoneController.text.trim(),
-            promoCode: _promoCodeController.text.trim().isEmpty ? null : _promoCodeController.text.trim(),
-          ));
+      context.read<AuthBloc>().add(
+        AuthRegister(
+          email: _emailController.text.trim(),
+          password: _passwordController.text,
+          name: _nameController.text.trim(),
+          phone: _phoneController.text.trim().isEmpty
+              ? null
+              : _phoneController.text.trim(),
+          promoCode: _promoCodeController.text.trim().isEmpty
+              ? null
+              : _promoCodeController.text.trim(),
+        ),
+      );
     }
   }
 
@@ -76,19 +79,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
         listener: (context, state) {
           if (state.status == AuthStatus.authenticated) {
             context.go('/home');
-          } else if (state.error != null && state.status == AuthStatus.unauthenticated) {
+          } else if (state.error != null &&
+              state.status == AuthStatus.unauthenticated) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  state.error!,
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.coldSilver),
-                ),
-                backgroundColor: neos.graphite800,
+                content: Text(state.error!),
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                  side: BorderSide(color: neos.signalRed.withValues(alpha: 0.3)),
-                ),
               ),
             );
           }
@@ -247,7 +243,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
       prefixIcon: const Icon(Icons.lock_outline_rounded),
       suffixIcon: IconButton(
         icon: Icon(
-          _obscurePassword ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+          _obscurePassword
+              ? Icons.visibility_off_rounded
+              : Icons.visibility_rounded,
           color: neos.coldSilverMuted,
         ),
         onPressed: () {
@@ -280,7 +278,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
       prefixIcon: const Icon(Icons.lock_outline_rounded),
       suffixIcon: IconButton(
         icon: Icon(
-          _obscureConfirmPassword ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+          _obscureConfirmPassword
+              ? Icons.visibility_off_rounded
+              : Icons.visibility_rounded,
           color: neos.coldSilverMuted,
         ),
         onPressed: () {

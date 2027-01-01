@@ -112,6 +112,7 @@
           </section>
 
           <section class="page" id="page-users">
+            <div style="margin-bottom:14px" id="android-row" hidden><button class="secondary-button" type="button" id="android-open">Обновление Android</button> <button class="secondary-button" type="button" id="ios-open">Обновление iPhone</button> <button class="secondary-button" type="button" id="windows-open">Обновление Windows</button></div>
             <div class="page-heading"><div><div class="eyebrow">УЧЁТНЫЕ ЗАПИСИ</div><h1>Пользователи<span class="heading-mark">.</span></h1><p>Почта, привязанные телефоны и активации QR. <span id="directory-status">Список обновляется автоматически.</span></p></div><button id="add-user" type="button" class="primary-button">+ Добавить пользователя</button></div>
             <div class="toolbar"><div class="search-box"><span>⌕</span><input id="user-search" type="search" placeholder="Имя, почта, профиль, IP или сервер" /></div><div class="filter-label">Записей <b id="users-total">0</b> <span id="directory-counts"></span></div></div>
             <div class="presence-bar"><strong id="online-total" aria-live="polite"></strong><label><input id="online-only" type="checkbox"> Только в сети</label><small>В сети — обмен ключами за последние 3 минуты. Обновление каждые 8 секунд.</small></div>
@@ -187,6 +188,7 @@
     <dialog id="device-manager-dialog" class="dialog device-dialog">
       <div class="device-dialog-content" id="device-manager-view">
         <div class="dialog-top"><div><div class="eyebrow">УПРАВЛЕНИЕ ДОСТУПОМ</div><h2 id="device-server-title">Устройства сервера</h2></div><button class="close-button" id="close-device-manager" type="button" aria-label="Закрыть">×</button></div>
+        <p class="dialog-note">Для Windows нажмите «Привязать ПК» в НЕОСЬ, введите почту и обновите список устройств в панели. Перед отправкой сверьте номер ПК.</p>
         <details id="phone-pair">
           <summary>Привязать по коду · для прежних версий</summary>
           <form id="phone-form">
@@ -207,17 +209,17 @@
             <select name="deviceType">
               <optgroup label="WireGuard">
                 <option value="mobile">Телефон · QR WireGuard</option>
-                <option value="iphone">НЕОСЬ · Отправить WireGuard на iPhone</option>
+                <option value="iphone">НЕОСЬ · Отправить WireGuard на телефон или ПК</option>
                 <option value="router">Keenetic · WireGuard</option>
               </optgroup>
               <optgroup label="AmneziaWG 3.1">
-                <option value="awg-iphone">НЕОСЬ · Отправить AmneziaWG на iPhone</option>
+                <option value="awg-iphone">НЕОСЬ · Отправить AmneziaWG на телефон или ПК</option>
                 <option value="awg-mobile">Телефон · AmneziaWG</option>
                 <option value="awg-router">Keenetic · AmneziaWG</option>
               </optgroup>
             </select></label>
           <div id="phone-target" hidden>
-            <label>Привязанный iPhone<select name="phoneId" disabled required><option value="">Выберите iPhone</option></select></label>
+            <label>Устройство<select name="phoneId" disabled required><option value="">Выберите устройство</option></select></label>
             <button type="button" class="secondary-button" id="phone-refresh">Обновить</button>
             <button type="button" class="text-action" id="phone-remove">Отвязать</button>
           </div>
@@ -256,16 +258,61 @@
         <div class="dialog-actions"><button type="button" class="secondary-button" data-close-user>Отмена</button><button type="submit" class="primary-button">Добавить</button></div>
       </form>
     </dialog>
+    <dialog id="android-dialog" class="dialog" style="max-width:min(420px,95vw);max-height:90dvh;overflow:auto">
+      <div class="dialog-top"><h2>Обновление Android</h2><button class="close-button" id="android-close" type="button" aria-label="Закрыть">×</button></div>
+      <p class="dialog-note" id="android-status" role="status"></p>
+      <p class="dialog-note">С версии 22 привязанные телефоны проверяют обновления при открытии приложения. Установку подтверждает владелец телефона.</p>
+      <div class="dialog-actions" style="flex-wrap:wrap">
+        <button id="android-enable" type="button" class="secondary-button" disabled>Включить выдачу</button>
+        <button id="android-qr" type="button" class="primary-button" disabled>Получить QR-код</button>
+      </div>
+      <div id="android-link" hidden>
+        <img id="android-image" alt="QR-код обновления" style="display:block;width:min(280px,100%);margin:12px auto"/>
+        <p class="dialog-note">Для старой версии отсканируйте код камерой телефона. Ссылка действует 15 минут. Передавайте её только получателю обновления.</p>
+        <div class="dialog-actions"><button class="secondary-button" id="android-copy" type="button">Скопировать ссылку</button>
+        <a class="primary-button" id="android-file" download>Скачать APK</a></div>
+      </div>
+    </dialog>
+    <dialog id="windows-dialog" class="dialog" style="max-width:min(420px,95vw);max-height:90dvh;overflow:auto">
+      <div class="dialog-top"><h2>Обновление Windows</h2><button class="close-button" id="windows-close" type="button" aria-label="Закрыть">×</button></div>
+      <p class="dialog-note" id="windows-status" role="status"></p>
+      <p class="dialog-note">С версии 34 привязанный ПК проверяет обновления при запуске и каждые 15 минут. Для первой установки скачайте MSI.</p>
+      <div class="dialog-actions" style="flex-wrap:wrap">
+        <button id="windows-enable" type="button" class="secondary-button" disabled>Включить выдачу</button>
+        <button id="windows-qr" type="button" class="primary-button" disabled>Получить QR-код</button>
+      </div>
+      <div id="windows-link" hidden>
+        <img id="windows-image" alt="QR-код обновления" style="display:block;width:min(280px,100%);margin:12px auto"/>
+        <p class="dialog-note">Ссылка на установщик действует 15 минут. Передавайте её только получателю обновления.</p>
+        <div class="dialog-actions"><button class="secondary-button" id="windows-copy" type="button">Скопировать ссылку</button>
+        <a class="primary-button" id="windows-file" download>Скачать MSI</a></div>
+      </div>
+    </dialog>
+    <dialog id="ios-dialog" class="dialog" style="max-width:min(420px,95vw);max-height:90dvh;overflow:auto">
+      <div class="dialog-top"><h2>Обновление iPhone</h2><button class="close-button" id="ios-close" type="button" aria-label="Закрыть">×</button></div>
+      <p class="dialog-note" id="ios-status" role="status"></p>
+      <p class="dialog-note">С версии 24 НЕОСЬ проверяет обновления при открытии. Для установки передайте IPA в DDE Store и подпишите приложение вместе с VPN-расширением.</p>
+      <div class="dialog-actions" style="flex-wrap:wrap">
+        <button id="ios-enable" type="button" class="secondary-button" disabled>Включить выдачу</button>
+        <button id="ios-qr" type="button" class="primary-button" disabled>Получить QR-код</button>
+      </div>
+      <div id="ios-link" hidden>
+        <img id="ios-image" alt="QR-код обновления" style="display:block;width:min(280px,100%);margin:12px auto"/>
+        <p class="dialog-note">Для старой версии отсканируйте код камерой телефона. Ссылка действует 15 минут. Передавайте её только получателю обновления.</p>
+        <div class="dialog-actions"><button class="secondary-button" id="ios-copy" type="button">Скопировать ссылку</button>
+        <a class="primary-button" id="ios-file" download>Скачать IPA</a></div>
+      </div>
+    </dialog>
     <dialog id="send-user-dialog" class="dialog">
       <form id="send-user-form">
-        <div class="dialog-top"><div><div class="eyebrow">НЕОСЬ · VPN</div><h2>Отправить на iPhone</h2></div><button class="close-button" type="button" aria-label="Закрыть" data-close-send>×</button></div>
+        <div class="dialog-top"><div><div class="eyebrow">НЕОСЬ · VPN</div><h2>Отправить на телефон или ПК</h2></div><button class="close-button" type="button" aria-label="Закрыть" data-close-send>×</button></div>
         <p id="send-user-address" class="dialog-note"></p>
         <label>Устройство<select name="phoneId" required></select></label>
         <label>Сервер<select name="serverId" required></select></label>
         <label>Протокол<select name="deliveryType"><option value="iphone">WireGuard</option><option value="awg-iphone">AmneziaWG 3.1 · отдельный профиль</option></select></label>
         <label>Название профиля<input name="profile" maxlength="60" required /></label>
         <label>SSH-пароль VPS<input name="password" type="password" autocomplete="new-password" maxlength="200" required /></label>
-        <p class="dialog-note">Почту вводит сам пользователь. Перед отправкой сверьте номер iPhone с разделом «Профили».</p>
+        <p class="dialog-note">Сверьте номер получателя в НЕОСЬ. На ПК он указан над списком серверов, на телефоне — в профилях VPN. Ключи устройств различаются.</p>
         <p id="send-user-error" class="login-error" role="alert"></p>
         <div class="dialog-actions"><button type="button" class="secondary-button" data-close-send>Отмена</button><button type="submit" class="primary-button">Отправить</button></div>
       </form>
@@ -304,6 +351,6 @@
 <h2 id="person-title"></h2><strong></strong>
 <p role="status"></p><div class="dialog-actions"><button type="button" class="secondary-button person-back" autofocus>Отмена</button><button type="button" class="secondary-button person-ok"></button></div>
 </dialog>
-    <script src="./app.js?v=compact14" defer></script>
+    <script src="./app.js?v=pc34" defer></script>
   </body>
 </html>

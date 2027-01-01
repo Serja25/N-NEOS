@@ -1,7 +1,16 @@
+import 'dart:ui' show ImageFilter;
+
+import '../../data/country_names.dart';
+
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
 import 'apple_settings.dart';
+import 'app_update.dart';
+import 'update_alerts.dart';
+
+import 'package:package_info_plus/package_info_plus.dart';
+
 import 'island_comets.dart';
 import 'portal_game.dart';
 import 'mini_games.dart';
@@ -26,6 +35,7 @@ import 'package:neos/core/widgets/first_launch_splash.dart';
 import '../../data/vpn_service.dart';
 import '../../data/phone_profiles.dart';
 import 'phone_profiles_screen.dart';
+import 'server_picker.dart';
 import '../bloc/vpn_bloc.dart';
 import 'reactor_painters.dart';
 
@@ -46,16 +56,132 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    VPNService.setForeground(state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.resumed) {
       unawaited(VPNService.getStatus());
       unawaited(_syncPhone());
     }
   }
 
+  final _alerts = UpdateAlerts();
+  Future<void>? _ready;
+  bool _updateOpen = false;
+  Future<void> _openUpdate() async {
+    if (!mounted || _updateOpen) return;
+    _updateOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            tr('Обновление приложения', 'App update'),
+            style: const TextStyle(color: Colors.white),
+          ),
+          content: SizedBox(
+            width: 340,
+            child: SingleChildScrollView(child: AppUpdate(inbox: _inbox)),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(tr('Закрыть', 'Close')),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      _updateOpen = false;
+    }
+  }
+
+  bool _newsOpen = false;
+  Future<void> _news31({bool tapped = false}) async {
+    if (_newsOpen || !mounted) return;
+    _newsOpen = true;
+    try {
+      await _ready;
+      final info = await PackageInfo.fromPlatform();
+      if (info.buildNumber != '31') return;
+      final prefs = await SharedPreferences.getInstance();
+      const key = 'neos.news.seen.31';
+      if (!tapped && prefs.getBool(key) == true) return;
+      if (!mounted ||
+          _updateOpen ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      final title = tr('Что нового в НЕОСЬ · 31', 'What’s new in NEOS · 31');
+      final message = tr(
+        'Новая иконка, меньше работы при запуске и в фоне.',
+        'New icon, less work at startup and in the background.',
+      );
+      final details = tr(
+        'Проверка статуса на экране приостанавливается в фоне и возобновляется при возвращении. Подключение VPN сохраняется.',
+        'Status polling pauses in the background and resumes on return. This does not stop the VPN.',
+      );
+      if (!tapped) unawaited(_alerts.installed(title, message));
+      final shown = showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(
+            child: Text([message, details].join('\n\n')),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(tr('Понятно', 'Got it')),
+            ),
+          ],
+        ),
+      );
+      await prefs.setBool(key, true);
+      await shown;
+    } catch (_) {
+      /* Optional release notes never block connection. */
+    } finally {
+      _newsOpen = false;
+    }
+  }
+
+  int? _offeredBuild;
   Future<void> _syncPhone() async {
-    if (_inbox.busy || _resetting) return;
+    if (_inbox.busy || _resetting || _removing) return;
     await _inbox.sync();
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final update = _inbox.appUpdate;
+    if ((defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS) &&
+        update != null &&
+        update['build'] != _offeredBuild) {
+      try {
+        final installed = int.parse(
+          (await PackageInfo.fromPlatform()).buildNumber,
+        );
+        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+        if (validUpdate(update, installed)) {
+          _offeredBuild = update['build'];
+          unawaited(
+            _ready?.then(
+              (_) => _alerts.show(update['build'], update['version']),
+            ),
+          );
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                tr('Доступно обновление НЕОСЬ', 'NEOS update available'),
+              ),
+              action: SnackBarAction(
+                label: tr('Открыть', 'Open'),
+                onPressed: _openUpdate,
+              ),
+            ),
+          );
+        }
+      } catch (_) {
+        /* Optional metadata must not interrupt profile sync. */
+      }
+    }
     if (_inbox.hasNewProfiles) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -69,6 +195,154 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     }
   }
 
+  late Future<String?> _preferred = VPNService.preferredProtocol();
+  void _reloadProtocol() {
+    if (mounted) {
+      final next = VPNService.preferredProtocol();
+      setState(() {
+        _preferred = next;
+      });
+    }
+  }
+
+  Future<void> _pickServer() async {
+    final result = await showModalBottomSheet<Object>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: const Color(0x42030812),
+      builder: (_) => ServerPicker(
+        _inbox,
+        onRemove: (request, report) => _removeProfile(request, report: report),
+      ),
+    );
+    if (!mounted) return;
+    if (result == ProfileAction.manage) return _openProfiles();
+    await _applyProfile(result);
+  }
+
+  bool _removing = false;
+  Future<void> _removeProfile(
+    Object request, {
+    ValueChanged<String>? report,
+  }) async {
+    if (_removing) return;
+    final bloc = context.read<VPNBloc>();
+    final messenger = ScaffoldMessenger.of(context);
+    final panel = request is RevokeProfile ? request.profile : null;
+    String? config;
+    if (panel != null) {
+      try {
+        config = _inbox.configuration(panel);
+      } catch (_) {
+        /* Revoke by profile ID even if the cached config is damaged. */
+      }
+    } else {
+      config = (request as RemoveLocal).profile;
+    }
+    final endpoint =
+        panel?['endpoint']?.toString() ??
+        VPNService.profileLabel(config ?? '') ??
+        '';
+    final stop = bloc.state.isConnected || bloc.state.isConnecting;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          panel == null
+              ? tr('Удалить с телефона?', 'Remove from phone?')
+              : tr('Отозвать доступ?', 'Revoke access?'),
+        ),
+        content: Text(
+          [
+            endpoint,
+            if (stop) tr('VPN будет отключён.', 'VPN will disconnect.'),
+            if (panel != null)
+              tr(
+                'Профиль будет удалён с телефона. Если узел выключен, панель повторит отзыв после его включения.',
+                'The profile will be removed from this phone. The panel will retry revocation when the server is online.',
+              )
+            else
+              tr(
+                'Удалится локальная копия. Доступ на сервере останется действующим.',
+                'Only the local copy will be removed. Server access will remain active.',
+              ),
+          ].join('\n\n'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(tr('Отмена', 'Cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              panel == null
+                  ? tr('Удалить', 'Remove')
+                  : tr('Отозвать', 'Revoke'),
+              style: const TextStyle(color: Colors.redAccent),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || _removing) return;
+    _removing = true;
+    var revoked = false;
+    var queued = false;
+    void message(String text) {
+      if (report != null) {
+        report(text);
+        return;
+      }
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text(text)));
+    }
+
+    try {
+      if (bloc.state.isConnected || bloc.state.isConnecting) {
+        if (!stop || !await VPNService.disconnect()) {
+          message(tr('Сначала отключите VPN.', 'Disconnect VPN first.'));
+          return;
+        }
+      }
+      if (panel != null) {
+        queued = await _inbox.revoke(panel['id'] as String);
+        revoked = true;
+      }
+      final cleared = config != null && await VPNService.forgetRevoked(config);
+      if (!mounted) return;
+      if (cleared) bloc.add(VPNLocalReset());
+      _reloadProtocol();
+      message(
+        panel == null
+            ? tr('Профиль удалён с телефона', 'Profile removed from phone')
+            : queued
+            ? tr(
+                'Профиль удалён с телефона. Отзыв на узле ожидает подтверждения.',
+                'Removed from phone. Server revocation pending.',
+              )
+            : tr('Доступ отозван', 'Access revoked'),
+      );
+    } catch (error) {
+      message(
+        revoked
+            ? tr(
+                'Запрос принят. Обновите список.',
+                'Request accepted. Refresh the list.',
+              )
+            : panel == null
+            ? tr(
+                'Не удалось удалить локальный профиль.',
+                'Could not remove local profile.',
+              )
+            : PhoneProfiles.revokeError(error),
+      );
+    } finally {
+      _removing = false;
+    }
+  }
+
   Future<void> _openProfiles() async {
     unawaited(_syncPhone());
     final result = await Navigator.of(context).push<Object>(
@@ -76,7 +350,14 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     );
     if (!mounted) return;
     if (result == ProfileMenuAction.reset) return _reset();
-    if (result is! String) return;
+    await _applyProfile(result);
+  }
+
+  Future<void> _applyProfile(Object? result) async {
+    if (result is RevokeProfile || result is RemoveLocal) {
+      return _removeProfile(result!);
+    }
+    if (result is! String || _removing) return;
     final state = context.read<VPNBloc>().state;
     if (state.isConnected || state.isConnecting) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -93,6 +374,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     }
     try {
       final server = await VPNService.importProfile(result, fromPanel: true);
+      _reloadProtocol();
       if (!mounted) return;
       context.read<VPNBloc>().add(VPNProfileImported(server));
       ScaffoldMessenger.of(context).showSnackBar(
@@ -124,12 +406,24 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   late final AnimationController _connectionWaveController;
 
   bool _showConnectionConfirmed = false;
+  bool get _isIos => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   Timer? _confirmationTimer;
 
   @override
   void initState() {
     super.initState();
+    if (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS) {
+      _ready = _alerts.start(
+        _openUpdate,
+        news: () => unawaited(_news31(tapped: true)),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_news31()));
+    }
     WidgetsBinding.instance.addObserver(this);
+    VPNService.setForeground(
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+    );
     unawaited(_syncPhone());
     _reactorController = AnimationController(
       duration: const Duration(seconds: 8),
@@ -160,6 +454,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _alerts.active = false;
     _onlineIsland.dispose();
     _reactorController.dispose();
     _pulseController.dispose();
@@ -170,13 +465,19 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     super.dispose();
   }
 
+  int? _lastConnectTapMs;
+
   void _onConnectPressed(BuildContext context, VPNState state) {
+    if (_removing) return;
     if (state.isConnected) {
       context.read<VPNBloc>().add(VPNDisconnect());
     } else if (!state.isConnecting) {
       if (state.selectedServer == null) {
         _settings();
       } else {
+        if (_isIos) {
+          _lastConnectTapMs = DateTime.now().millisecondsSinceEpoch;
+        }
         _triggerConnectionAnimation();
         context.read<VPNBloc>().add(VPNConnect());
       }
@@ -201,19 +502,21 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     if (!mounted ||
         scanned == null ||
         bloc.state.isConnected ||
-        bloc.state.isConnecting)
+        bloc.state.isConnecting) {
       return;
+    }
 
     try {
       final profile = scanned.profile;
       if (scanned.awg) {
-        if (defaultTargetPlatform != TargetPlatform.iOS) {
+        if (defaultTargetPlatform != TargetPlatform.iOS &&
+            defaultTargetPlatform != TargetPlatform.android) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
                 tr(
-                  'QR распознан: AWG. Подключение AWG доступно на iOS.',
-                  'AWG QR recognized. AWG connections are supported on iOS.',
+                  'QR распознан: AWG. Подключение AWG доступно на iOS и Android.',
+                  'AWG QR recognized. AWG connections are supported on iOS and Android.',
                 ),
               ),
             ),
@@ -256,8 +559,9 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         if (!mounted ||
             choice == null ||
             bloc.state.isConnected ||
-            bloc.state.isConnecting)
+            bloc.state.isConnecting) {
           return;
+        }
         if (choice == 'pair') {
           await VPNService.setProtocol('auto', qr: scanned.raw);
           if (!mounted) return;
@@ -279,10 +583,12 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         if (!mounted ||
             accepted != true ||
             bloc.state.isConnected ||
-            bloc.state.isConnecting)
+            bloc.state.isConnecting) {
           return;
+        }
       }
       final server = await VPNService.importProfile(profile);
+      _reloadProtocol();
       if (!mounted) return;
       context.read<VPNBloc>().add(VPNProfileImported(server));
       ScaffoldMessenger.of(context)
@@ -347,100 +653,103 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
         },
         child: Scaffold(
           backgroundColor: neos.voidBlack,
-          body: Stack(
-            children: [
-              // Фон: сканирующие линии + частицы + цифровой шум
-              Positioned.fill(
-                child: PortalSky(
-                  _reactorController,
-                  neos.iceBlue,
-                  neos.electricPurple,
+          body: _VpnStartMotionScope(
+            showCancel: _isIos,
+            child: Stack(
+              children: [
+                // Фон: сканирующие линии + частицы + цифровой шум
+                Positioned.fill(
+                  child: PortalSky(
+                    _reactorController,
+                    neos.iceBlue,
+                    neos.electricPurple,
+                  ),
                 ),
-              ),
-              if (skyMotion == 0) ...[
-                _buildBackground(neos),
-                _buildHolographicMap(neos),
-              ],
+                if (skyMotion == 0) ...[
+                  RepaintBoundary(child: _buildBackground(neos)),
+                  _buildHolographicMap(neos),
+                ],
 
-              if (gameMode)
-                Column(
-                  children: [
-                    _buildTopPanel(neos),
-                    Expanded(
-                      child: SafeArea(
-                        top: false,
-                        bottom: false,
-                        child: Flex(
-                          direction:
-                              MediaQuery.orientationOf(context) ==
-                                  Orientation.landscape
-                              ? Axis.horizontal
-                              : Axis.vertical,
-                          children: [
-                            Expanded(
-                              flex: 6,
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  _portal(neos),
-                                  IgnorePointer(
-                                    child: _buildConnectionWave(neos),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const Expanded(
-                              flex: 5,
-                              child: Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                  vertical: 6,
+                if (gameMode)
+                  Column(
+                    children: [
+                      _buildTopPanel(neos),
+                      Expanded(
+                        child: SafeArea(
+                          top: false,
+                          bottom: false,
+                          child: Flex(
+                            direction:
+                                MediaQuery.orientationOf(context) ==
+                                    Orientation.landscape
+                                ? Axis.horizontal
+                                : Axis.vertical,
+                            children: [
+                              Expanded(
+                                flex: 6,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    _portal(neos),
+                                    IgnorePointer(
+                                      child: _buildConnectionWave(neos),
+                                    ),
+                                  ],
                                 ),
-                                child: MiniGames(),
                               ),
-                            ),
-                          ],
+                              const Expanded(
+                                flex: 5,
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 6,
+                                  ),
+                                  child: MiniGames(),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
+                      _buildBottomPanel(neos),
+                    ],
+                  )
+                else ...[
+                  _portal(neos),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildTopPanel(neos),
+                  ),
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildBottomPanel(neos),
+                  ),
+                  IgnorePointer(child: _buildConnectionWave(neos)),
+                ],
+                if (defaultTargetPlatform == TargetPlatform.iOS)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: IslandComets(
+                      online: _onlineIsland,
+                      first: neos.iceBlue,
+                      second: neos.electricPurple,
                     ),
-                    _buildBottomPanel(neos),
-                  ],
-                )
-              else ...[
-                _portal(neos),
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: _buildTopPanel(neos),
-                ),
-                Positioned(
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  child: _buildBottomPanel(neos),
-                ),
-                IgnorePointer(child: _buildConnectionWave(neos)),
+                  ),
+                if (_resetting)
+                  const Positioned.fill(
+                    child: ModalBarrier(
+                      dismissible: false,
+                      color: Colors.black54,
+                    ),
+                  ),
               ],
-              if (defaultTargetPlatform == TargetPlatform.iOS)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: IslandComets(
-                    online: _onlineIsland,
-                    first: neos.iceBlue,
-                    second: neos.electricPurple,
-                  ),
-                ),
-              if (_resetting)
-                const Positioned.fill(
-                  child: ModalBarrier(
-                    dismissible: false,
-                    color: Colors.black54,
-                  ),
-                ),
-            ],
+            ),
           ),
         ),
       ),
@@ -452,24 +761,16 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   Widget _buildBackground(NeosTheme neos) {
     return Stack(
       children: [
-        // Цифровой шум / сканлайны
-        AnimatedBuilder(
-          animation: _scanlineController,
-          builder: (_, __) => CustomPaint(
-            size: Size.infinite,
-            painter: ScanlinePainter(_scanlineController.value),
+        Positioned.fill(
+          child: CustomPaint(
+            painter: ScanlinePainter.live(_scanlineController),
           ),
         ),
-
-        // Частицы данных
-        AnimatedBuilder(
-          animation: _particleController,
-          builder: (_, __) => CustomPaint(
-            size: Size.infinite,
-            painter: ParticlePainter(_particleController.value),
+        Positioned.fill(
+          child: CustomPaint(
+            painter: ParticlePainter.live(_particleController),
           ),
         ),
-
         // Градиентное свечение за порталом
         Center(
           child: AnimatedBuilder(
@@ -603,35 +904,30 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   );
 
   Widget _buildEnergyPortal(NeosTheme neos) {
-    return AnimatedBuilder(
-      animation: Listenable.merge([_reactorController, _pulseController]),
-      builder: (_, __) {
-        final isOnline = _isOnline;
-        final isConnecting = _isConnecting;
-
-        return Stack(
+    return BlocBuilder<VPNBloc, VPNState>(
+      buildWhen: (previous, next) => previous.status != next.status,
+      builder: (_, state) => RepaintBoundary(
+        child: Stack(
           alignment: Alignment.center,
           children: [
-            // Внешние орбитальные кольца (3 слоя)
-            ...List.generate(
-              3,
-              (i) => _buildOrbitRing(i, isOnline, isConnecting, neos),
+            for (int i = 0; i < 3; i++)
+              _buildOrbitRing(i, state.isConnected, state.isConnecting, neos),
+            _buildMagneticField(state.isConnected, neos),
+            _buildCore(state.isConnected, state.isConnecting, neos),
+            _buildInnerRing(state.isConnected, neos),
+            IgnorePointer(
+              child: CustomPaint(
+                size: const Size.square(180),
+                painter: PortalDots(
+                  _reactorController,
+                  _pulseController,
+                  state.isConnected ? neos.iceBlue : neos.electricPurple,
+                ),
+              ),
             ),
-
-            // Магнитное поле / пульсация
-            _buildMagneticField(isOnline, neos),
-
-            // Центральное ядро
-            _buildCore(isOnline, isConnecting, neos),
-
-            // Внутренний вращающийся ринг
-            _buildInnerRing(isOnline, neos),
-
-            // Частицы вокруг ядра
-            ...List.generate(12, (i) => _buildCoreParticle(i, isOnline, neos)),
           ],
-        );
-      },
+        ),
+      ),
     );
   }
 
@@ -797,42 +1093,6 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     );
   }
 
-  Widget _buildCoreParticle(int index, bool isOnline, NeosTheme neos) {
-    final baseColor = isOnline ? neos.iceBlue : neos.electricPurple;
-    final angle = (index / 12) * 2 * math.pi;
-    final radius =
-        58.0 +
-        18 * math.sin(_reactorController.value * 2 * math.pi + index * 0.5);
-    final dx =
-        radius * math.cos(angle + _reactorController.value * 1.5 * math.pi);
-    final dy =
-        radius * math.sin(angle + _reactorController.value * 1.5 * math.pi);
-
-    return AnimatedBuilder(
-      animation: _pulseController,
-      builder: (_, __) => Transform.translate(
-        offset: Offset(dx, dy),
-        child: Container(
-          width: 5,
-          height: 5,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: baseColor.withValues(alpha: 0.9 * _pulseController.value),
-            boxShadow: [
-              BoxShadow(
-                color: baseColor.withValues(
-                  alpha: 0.7 * _pulseController.value,
-                ),
-                blurRadius: 10,
-                spreadRadius: 3,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   // MARK: - Top Panel
 
   Widget _buildTopPanel(NeosTheme neos) {
@@ -850,7 +1110,16 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
             alignment: Alignment.centerLeft,
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: _buildStatusIndicator(state, neos),
+              child: Semantics(
+                button: true,
+                label: tr('Выбор сервера', 'Select server'),
+                child: GestureDetector(
+                  key: const Key('server-picker'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _pickServer,
+                  child: _buildStatusIndicator(state, neos),
+                ),
+              ),
             ),
           ),
         ),
@@ -886,102 +1155,133 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
     final savedLocation = server == null
         ? null
         : _inbox.locationForServer(server.endpoint, server.publicKey);
-    final countryCode = savedLocation?.code ?? server?.country.trim() ?? '';
-    final countryName =
-        savedLocation?.country ?? server?.countryName.trim() ?? '';
+    final manual = _inbox.overrideFor(server?.endpoint ?? '');
+    final countryCode =
+        manual ??
+        ((savedLocation?.code ?? '').isNotEmpty
+            ? savedLocation!.code
+            : server?.country.trim() ?? '');
+    final countryName = manual != null
+        ? countryNames[manual]![english ? 1 : 0]
+        : ((savedLocation?.country ?? '').isNotEmpty
+              ? savedLocation!.country
+              : server?.countryName.trim() ?? '');
     final endpoint = server?.endpoint.trim() ?? '';
     final endpointHost = Uri.tryParse('vpn://$endpoint')?.host ?? '';
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 500),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: statusColor.withValues(alpha: 0.5),
-          width: 1.5,
-        ),
-        gradient: LinearGradient(
-          colors: [statusColor.withValues(alpha: 0.1), Colors.transparent],
-        ),
-        boxShadow: [
-          if (isOnline)
-            BoxShadow(
-              color: neos.iceBlue.withValues(alpha: 0.25),
-              blurRadius: 25,
-              spreadRadius: 3,
+    final radius = BorderRadius.circular(24);
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(color: const Color(0x50ffffff), width: .8),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0x80485870), Color(0x9910182a)],
             ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Пульсирующая точка статуса
-          AnimatedBuilder(
-            animation: _pulseController,
-            builder: (_, __) => Container(
-              width: 10,
-              height: 10,
-              margin: const EdgeInsets.only(right: 10),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: statusColor,
-                boxShadow: [
-                  BoxShadow(
-                    color: statusColor.withValues(
-                      alpha: 0.8 * _pulseController.value,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  ServerFlag(server == null ? null : countryCode),
+                  Positioned(
+                    right: -4,
+                    bottom: -4,
+                    child: Container(
+                      width: 12,
+                      height: 12,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: statusColor,
+                        border: Border.all(
+                          width: 2,
+                          color: const Color(0xff223044),
+                        ),
+                      ),
                     ),
-                    blurRadius: 14,
-                    spreadRadius: 5,
                   ),
                 ],
               ),
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (server != null)
-                Text(
-                  countryCode.isEmpty && countryName.isEmpty
-                      ? tr('СТРАНА НЕИЗВЕСТНА', 'COUNTRY UNKNOWN')
-                      : [
-                          countryName,
-                          countryCode,
-                        ].where((value) => value.isNotEmpty).join(' · '),
-                  style: TextStyle(color: neos.coldSilver, fontSize: 11),
-                ),
-              Text(
-                isOnline && state.activeProtocol != null
-                    ? '$statusText · ${state.activeProtocol!.toUpperCase()}'
-                    : statusText,
-                style: TextStyle(
-                  color: statusColor,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.8,
-                  fontFamily: 'JetBrainsMono',
-                ),
+              const SizedBox(width: 13),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (server != null)
+                    Text(
+                      countryCode.isEmpty && countryName.isEmpty
+                          ? tr('СТРАНА НЕИЗВЕСТНА', 'COUNTRY UNKNOWN')
+                          : [
+                              countryName,
+                              countryCode,
+                            ].where((value) => value.isNotEmpty).join(' · '),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  FutureBuilder<String?>(
+                    future: _preferred,
+                    builder: (context, pref) {
+                      final live = state.activeProtocol?.toUpperCase();
+                      final mode = isOnline
+                          ? (live == 'WG' || live == 'AWG' ? live : null)
+                          : server == null
+                          ? null
+                          : pref.data ??
+                                (server.name.startsWith('AWG ·')
+                                    ? 'AWG'
+                                    : 'WG');
+                      return Text(
+                        mode == null ? statusText : '$mode · $statusText',
+                        style: TextStyle(
+                          color: statusColor,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: .45,
+                        ),
+                      );
+                    },
+                  ),
+                  Text(
+                    endpointHost.isEmpty
+                        ? statusSubtext
+                        : InternetAddress.tryParse(endpointHost) != null
+                        ? tr(
+                            'IP сервера: $endpointHost',
+                            'Server IP: $endpointHost',
+                          )
+                        : tr('Сервер: $endpointHost', 'Server: $endpointHost'),
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: 10,
+                      letterSpacing: .1,
+                    ),
+                  ),
+                ],
               ),
-              Text(
-                endpointHost.isEmpty
-                    ? statusSubtext
-                    : InternetAddress.tryParse(endpointHost) != null
-                    ? tr(
-                        'IP сервера: $endpointHost',
-                        'Server IP: $endpointHost',
-                      )
-                    : tr('Сервер: $endpointHost', 'Server: $endpointHost'),
-                style: TextStyle(
-                  color: neos.coldSilverMuted,
-                  fontSize: 8,
-                  letterSpacing: 0.8,
-                  fontFamily: 'JetBrainsMono',
+              const SizedBox(width: 8),
+              const CircleAvatar(
+                radius: 13,
+                backgroundColor: Color(0x21ffffff),
+                child: Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: Colors.white,
+                  size: 20,
                 ),
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -990,16 +1290,37 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
   bool _resetting = false;
   Future<void> _settings() async {
+    final tap = _lastConnectTapMs;
+    final timing = tap == null ? null : _readStartTiming(tap);
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
         builder: (_) => AppleSettings(
+          startTiming: timing,
           inbox: _inbox,
           onProfiles: _openProfiles,
           onScan: _scanServerProfile,
         ),
       ),
     );
+    _reloadProtocol();
+  }
+
+  Future<String?> _readStartTiming(int tap) async {
+    try {
+      final metrics = await const MethodChannel('flutter_wireguard_tunnel')
+          .invokeMapMethod<String, int>('neosStartTiming');
+      final received = metrics?['received'];
+      if (received == null || received < tap) return null;
+      final before = metrics?['before'];
+      final call = metrics?['call'];
+      return 'Tap → iOS: ${received - tap} ms · '
+          'iOS → start: ${before ?? "?"} ms · startVPN: ${call ?? "?"} ms';
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
   }
 
   Future<void> _reset() async {
@@ -1169,7 +1490,11 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           Expanded(
             child: Text(
               english
-                  ? 'VPN connection failed. Check your profile.'
+                  ? switch (state.error) {
+                      VPNState.stopError => 'Could not disconnect VPN.',
+                      VPNState.demandError => 'Auto-connect is unavailable.',
+                      _ => 'VPN connection failed. Check your profile.',
+                    }
                   : state.error ?? 'Ошибка VPN',
               style: TextStyle(
                 color: neos.signalRed,
@@ -1180,7 +1505,10 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
           ),
           TextButton(
             onPressed: () {
-              if (state.selectedServer == null) {
+              if (state.error == VPNState.stopError) {
+                context.read<VPNBloc>().add(VPNDisconnect());
+              } else if (state.error == VPNState.demandError ||
+                  state.selectedServer == null) {
                 _settings();
               } else {
                 context.read<VPNBloc>().add(VPNConnect());
@@ -1213,6 +1541,7 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
 
         return Center(
           child: Opacity(
+            key: const Key('vpn-start-wave'),
             opacity: 1.0 - _connectionWaveController.value,
             child: Transform.scale(
               scale: 0.5 + _connectionWaveController.value * 2.5,
@@ -1244,4 +1573,40 @@ class _ReactorHomeScreenState extends State<ReactorHomeScreen>
   bool get _isConnecting => context.read<VPNBloc>().state.isConnecting;
   VPNServer? get _currentServer => context.read<VPNBloc>().state.currentServer;
   List<VPNServer> get _currentServers => context.read<VPNBloc>().state.servers;
+}
+
+/// Keep the portal animated while the system prepares the tunnel.
+class _VpnStartMotionScope extends StatelessWidget {
+  const _VpnStartMotionScope({required this.showCancel, required this.child});
+
+  final bool showCancel;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => BlocSelector<VPNBloc, VPNState, bool>(
+    selector: (state) => showCancel && state.isConnecting,
+    builder: (context, connecting) => Stack(
+      fit: StackFit.expand,
+      children: [
+        child,
+        if (connecting)
+          SafeArea(
+            child: Align(
+              alignment: const Alignment(0, 0.55),
+              child: FilledButton.icon(
+                onPressed: () => context.read<VPNBloc>().add(VPNDisconnect()),
+                icon: const SizedBox.square(
+                  dimension: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                ),
+                label: Text(tr('Отменить подключение', 'Cancel connection')),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
 }

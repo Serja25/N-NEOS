@@ -1,0 +1,7 @@
+*.exe
+*.log
+NEOS.ico
+Notices.txt
+vendor-driver/
+wintun.zip
+preview.png

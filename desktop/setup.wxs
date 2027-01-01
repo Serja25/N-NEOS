@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="НЕОСЬ VPN" Language="1049" Codepage="1251" Version="1.0.18" Manufacturer="NEOS" UpgradeCode="{4E2006FE-AC16-4718-8AAB-710BCB345C32}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" SummaryCodepage="1251" />
+    <MajorUpgrade DowngradeErrorMessage="Уже установлена более новая версия НЕОСЬ." Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes"/>
+    <Icon Id="Neos.ico" SourceFile="NEOS.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="Neos.ico"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="DesktopFolder"/>
+      <Directory Id="ProgramMenuFolder"/>
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="AppDir" Name="NEOS VPN">
+          <Component Id="Client" Guid="{DE3B48D1-B18A-4069-88A0-7F525D1973B8}" Win64="yes">
+            <File Id="NeosExe" Source="NEOS.exe" KeyPath="yes">
+              <Shortcut Id="Start" Directory="ProgramMenuFolder" Name="НЕОСЬ VPN" Advertise="yes" WorkingDirectory="AppDir" Icon="Neos.ico"/>
+              <Shortcut Id="Desktop" Directory="DesktopFolder" Name="НЕОСЬ VPN" Advertise="yes" WorkingDirectory="AppDir" Icon="Neos.ico"/>
+            </File>
+          </Component>
+          <Component Id="Engine" Guid="{D07237F1-8C45-469E-96CE-089B68ADD45D}" Win64="yes">
+            <File Id="EngineExe" Source="engine.exe" KeyPath="yes"/>
+            <ServiceInstall Id="NeosService" Name="NEOSConnection" DisplayName="НЕОСЬ VPN" Description="Управление подключением НЕОСЬ для пользователя, установившего приложение." Type="ownProcess" Start="auto" ErrorControl="normal" Vital="yes" Arguments="broker [UserSID]" />
+            <ServiceControl Id="ManageNeos" Name="NEOSConnection" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="НЕОСЬ VPN" Level="1"><ComponentRef Id="Client"/><ComponentRef Id="Engine"/></Feature>
+    <UI>
+      <UIRef Id="WixUI_Common"/><DialogRef Id="FilesInUse"/><DialogRef Id="MsiRMFilesInUse"/><DialogRef Id="ErrorDlg"/><DialogRef Id="ProgressDlg"/><DialogRef Id="ExitDialog"/><DialogRef Id="FatalError"/><DialogRef Id="UserExit"/><TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9"/><TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="12" Bold="yes"/><TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="10"/><Property Id="DefaultUIFont" Value="WixUI_Font_Normal"/><Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999">1</Publish>
+      <Dialog Id="ConfirmNeos" Width="350" Height="178" Title="Установка НЕОСЬ VPN">
+        <Control Id="Heading" Type="Text" X="16" Y="14" Width="320" Height="18" Text="{\WixUI_Font_Title}НЕОСЬ VPN   1.0.18 (34)" />
+        <Control Id="Info" Type="Text" X="16" Y="43" Width="316" Height="94" Text="Закройте предыдущую версию НЕОСЬ. Установщик добавит приложение, ярлык и службу Windows для подключения без повторных запросов администратора.&#13;&#10;&#13;&#10;Служба запускается вместе с Windows. VPN включается только по вашему запросу. Существующие профили сохранятся."/>
+        <Control Id="Line" Type="Line" X="0" Y="138" Width="350" Height="1"/>
+        <Control Id="Install" Type="PushButton" X="176" Y="149" Width="84" Height="19" Default="yes" Text="Установить"><Publish Event="EndDialog" Value="Return">1</Publish></Control>
+        <Control Id="Exit" Type="PushButton" X="266" Y="149" Width="68" Height="19" Cancel="yes" Text="Отмена"><Publish Event="EndDialog" Value="Exit">1</Publish></Control>
+      </Dialog>
+      <InstallUISequence><Show Dialog="ConfirmNeos" Before="ProgressDlg">NOT Installed AND UILevel = 5</Show></InstallUISequence>
+    </UI>
+  </Product>
+</Wix>

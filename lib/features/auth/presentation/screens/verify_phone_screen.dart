@@ -3,17 +3,13 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/theme/app_theme.dart';
-import '../../../../core/widgets/custom_text_field.dart'
-    show NeosPinField;
+import '../../../../core/widgets/custom_text_field.dart' show NeosPinField;
 import '../bloc/auth_bloc.dart';
 
 class VerifyPhoneScreen extends StatefulWidget {
   final String phone;
 
-  const VerifyPhoneScreen({
-    super.key,
-    required this.phone,
-  });
+  const VerifyPhoneScreen({super.key, required this.phone});
 
   @override
   State<VerifyPhoneScreen> createState() => _VerifyPhoneScreenState();
@@ -43,9 +39,7 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
 
   void _onVerifyPressed(String code) {
     if (code.length == 6) {
-      context.read<AuthBloc>().add(AuthVerifyPhone(
-            code: code,
-          ));
+      context.read<AuthBloc>().add(AuthVerifyPhone(code: code));
     }
   }
 
@@ -56,15 +50,12 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
       // TODO: Implement resend verification SMS
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'SMS код отправлен повторно',
-            style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.voidBlack),
+          content: Text('SMS код отправлен повторно'),
+          backgroundColor: Color.alphaBlend(
+            neos.successGreen.withValues(alpha: .21),
+            const Color(0xef202430),
           ),
-          backgroundColor: neos.successGreen,
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(neos.radiusLg),
-          ),
         ),
       );
     }
@@ -81,31 +72,21 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
           if (state.verificationStatus == VerificationStatus.success) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  'Телефон успешно верифицирован',
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.voidBlack),
+                content: Text('Телефон успешно верифицирован'),
+                backgroundColor: Color.alphaBlend(
+                  neos.successGreen.withValues(alpha: .21),
+                  const Color(0xef202430),
                 ),
-                backgroundColor: neos.successGreen,
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                ),
               ),
             );
             context.go('/home');
-          } else if (state.error != null && state.verificationStatus == VerificationStatus.failure) {
+          } else if (state.error != null &&
+              state.verificationStatus == VerificationStatus.failure) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  state.error!,
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.coldSilver),
-                ),
-                backgroundColor: neos.graphite800,
+                content: Text(state.error!),
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                  side: BorderSide(color: neos.signalRed.withValues(alpha: 0.3)),
-                ),
               ),
             );
           }
@@ -212,7 +193,9 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
         TextButton(
           onPressed: _resendCountdown > 0 ? null : _onResendPressed,
           style: TextButton.styleFrom(
-            foregroundColor: _resendCountdown > 0 ? neos.coldSilverMuted : neos.iceBlue,
+            foregroundColor: _resendCountdown > 0
+                ? neos.coldSilverMuted
+                : neos.iceBlue,
             textStyle: TextStyle(
               fontFamily: 'SpaceGrotesk',
               fontSize: 14,

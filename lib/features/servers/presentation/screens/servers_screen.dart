@@ -14,7 +14,8 @@ class ServersScreen extends StatefulWidget {
   State<ServersScreen> createState() => _ServersScreenState();
 }
 
-class _ServersScreenState extends State<ServersScreen> with SingleTickerProviderStateMixin {
+class _ServersScreenState extends State<ServersScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
 
   @override
@@ -61,16 +62,8 @@ class _ServersScreenState extends State<ServersScreen> with SingleTickerProvider
           if (state.error != null) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  state.error!,
-                  style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.coldSilver),
-                ),
-                backgroundColor: neos.graphite800,
+                content: Text(state.error!),
                 behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(neos.radiusLg),
-                  side: BorderSide(color: neos.signalRed.withValues(alpha: 0.3)),
-                ),
               ),
             );
           }
@@ -109,7 +102,8 @@ class _ServersScreenState extends State<ServersScreen> with SingleTickerProvider
   }
 
   Widget _buildBestServerCard(ServersState state, NeosTheme neos) {
-    if (state.bestServerStatus != BestServerStatus.success || state.bestServer == null) {
+    if (state.bestServerStatus != BestServerStatus.success ||
+        state.bestServer == null) {
       return const SizedBox.shrink();
     }
 
@@ -227,7 +221,10 @@ class _ServersScreenState extends State<ServersScreen> with SingleTickerProvider
     }
 
     if (state.groupsStatus == GroupsStatus.failure) {
-      return _buildErrorState(state.error ?? 'Ошибка загрузки групп серверов', neos);
+      return _buildErrorState(
+        state.error ?? 'Ошибка загрузки групп серверов',
+        neos,
+      );
     }
 
     if (state.serverGroups.isEmpty) {
@@ -244,7 +241,11 @@ class _ServersScreenState extends State<ServersScreen> with SingleTickerProvider
     );
   }
 
-  Widget _buildCountryGroup(ServerGroup group, ServersState state, NeosTheme neos) {
+  Widget _buildCountryGroup(
+    ServerGroup group,
+    ServersState state,
+    NeosTheme neos,
+  ) {
     final isSelected = state.selectedCountryCode == group.countryCode;
 
     return Container(
@@ -260,14 +261,14 @@ class _ServersScreenState extends State<ServersScreen> with SingleTickerProvider
         ),
         borderRadius: BorderRadius.circular(neos.radiusXl),
         border: Border.all(
-          color: isSelected ? neos.iceBlue.withValues(alpha: 0.5) : Colors.white.withValues(alpha: 0.06),
+          color: isSelected
+              ? neos.iceBlue.withValues(alpha: 0.5)
+              : Colors.white.withValues(alpha: 0.06),
           width: isSelected ? 1.5 : 1,
         ),
       ),
       child: Theme(
-        data: Theme.of(context).copyWith(
-          dividerColor: Colors.transparent,
-        ),
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           initiallyExpanded: isSelected,
           tilePadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
@@ -309,19 +310,35 @@ class _ServersScreenState extends State<ServersScreen> with SingleTickerProvider
           ),
           trailing: isSelected
               ? Icon(Icons.check_circle_rounded, color: neos.iceBlue, size: 24)
-              : Icon(Icons.expand_more_rounded, color: neos.coldSilverMuted, size: 24),
+              : Icon(
+                  Icons.expand_more_rounded,
+                  color: neos.coldSilverMuted,
+                  size: 24,
+                ),
           onExpansionChanged: (expanded) {
-            context.read<ServersBloc>().add(ServersFilterCountry(
-                  countryCode: expanded ? group.countryCode : null,
-                ));
+            context.read<ServersBloc>().add(
+              ServersFilterCountry(
+                countryCode: expanded ? group.countryCode : null,
+              ),
+            );
           },
-          children: group.servers.map((server) => _buildServerTile(server, state, neos, compact: true)).toList(),
+          children: group.servers
+              .map(
+                (server) =>
+                    _buildServerTile(server, state, neos, compact: true),
+              )
+              .toList(),
         ),
       ),
     );
   }
 
-  Widget _buildServerTile(Server server, ServersState state, NeosTheme neos, {bool compact = false}) {
+  Widget _buildServerTile(
+    Server server,
+    ServersState state,
+    NeosTheme neos, {
+    bool compact = false,
+  }) {
     final isFavorite = server.isFavorite;
 
     return Container(
@@ -336,7 +353,9 @@ class _ServersScreenState extends State<ServersScreen> with SingleTickerProvider
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(compact ? neos.radiusLg : neos.radiusXl),
+        borderRadius: BorderRadius.circular(
+          compact ? neos.radiusLg : neos.radiusXl,
+        ),
         border: Border.all(color: Colors.white.withValues(alpha: 0.04)),
       ),
       child: Row(
@@ -345,7 +364,10 @@ class _ServersScreenState extends State<ServersScreen> with SingleTickerProvider
             width: compact ? 40 : 48,
             height: compact ? 40 : 48,
             decoration: BoxDecoration(
-              color: _getStatusColor(server.status, neos).withValues(alpha: 0.15),
+              color: _getStatusColor(
+                server.status,
+                neos,
+              ).withValues(alpha: 0.15),
               shape: BoxShape.circle,
             ),
             child: Icon(
@@ -423,11 +445,15 @@ class _ServersScreenState extends State<ServersScreen> with SingleTickerProvider
             mainAxisSize: MainAxisSize.min,
             children: [
               NeosIconButton(
-                icon: isFavorite ? Icons.star_rounded : Icons.star_border_rounded,
+                icon: isFavorite
+                    ? Icons.star_rounded
+                    : Icons.star_border_rounded,
                 color: isFavorite ? neos.warningAmber : neos.coldSilverMuted,
                 size: 20,
                 onPressed: () {
-                  context.read<ServersBloc>().add(ServersToggleFavorite(serverId: server.id));
+                  context.read<ServersBloc>().add(
+                    ServersToggleFavorite(serverId: server.id),
+                  );
                 },
               ),
               if (!compact)
@@ -519,11 +545,7 @@ class _ServersScreenState extends State<ServersScreen> with SingleTickerProvider
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.error_outline_rounded,
-              size: 56,
-              color: neos.signalRed,
-            ),
+            Icon(Icons.error_outline_rounded, size: 56, color: neos.signalRed),
             const SizedBox(height: 20),
             Text(
               'ОШИБКА',
@@ -548,7 +570,8 @@ class _ServersScreenState extends State<ServersScreen> with SingleTickerProvider
             NeosPrimaryButton(
               text: 'ПОВТОРИТЬ',
               isFullWidth: false,
-              onPressed: () => context.read<ServersBloc>().add(const ServersLoad()),
+              onPressed: () =>
+                  context.read<ServersBloc>().add(const ServersLoad()),
               borderRadius: 16,
             ),
           ],
@@ -562,11 +585,7 @@ class _ServersScreenState extends State<ServersScreen> with SingleTickerProvider
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            Icons.dns_outlined,
-            size: 56,
-            color: neos.coldSilverMuted,
-          ),
+          Icon(Icons.dns_outlined, size: 56, color: neos.coldSilverMuted),
           const SizedBox(height: 20),
           Text(
             'СЕРВЕРЫ НЕ НАЙДЕНЫ',

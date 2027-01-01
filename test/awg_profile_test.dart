@@ -1,3 +1,5 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:neos/features/vpn/presentation/screens/protocol_settings.dart';
 import 'package:neos/features/vpn/data/vpn_server_location.dart';
 import 'package:neos/features/vpn/presentation/screens/wireguard_qr_scanner_screen.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -113,6 +115,67 @@ AllowedIPs = 0.0.0.0/0''';
     expect(await VPNService.protocolMode(), 'standalone');
     expect((await VPNService.getSavedServer())?.endpoint, '192.0.2.1:5858');
     expect(await VPNService.savedQr(), isNull);
+  });
+  test('Standalone AWG keeps its identity and resolves only local WG on the same host', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final awg = AwgProfile.standaloneFromQr(qr);
+    final key = base64.encode(List.filled(32, 7));
+    final entries = {
+      'neos_wireguard_profile_v1': awg,
+      'neos_phone_v1': jsonEncode({
+        'keys': {'a': key, 'b': key},
+        'profiles': [
+          for (final host in ['192.0.2.1', '192.0.2.2'])
+            {
+              'pub': host.endsWith('1') ? 'a' : 'b',
+              'address': '10.77.0.4',
+              'endpoint': '$host:51820',
+              'server_key': key,
+            },
+        ],
+      }),
+    };
+    FlutterSecureStorage.setMockInitialValues(entries);
+    final initial = await VPNService.standaloneOptions();
+    expect(initial.mode, 'awg');
+    expect(initial.labels.length, 1);
+    expect(
+      (await VPNService.standaloneArguments(awg))['endpoint'],
+      '192.0.2.1:5858',
+    );
+    await VPNService.setStandaloneMode('wg', initial.selected);
+    final wg = await VPNService.standaloneArguments(awg);
+    expect(wg['endpoint'], '192.0.2.1:51820');
+    expect(wg.containsKey('neosAwg'), isFalse);
+    await VPNService.setStandaloneMode('auto', initial.selected);
+    final auto = await VPNService.standaloneArguments(awg);
+    expect(auto['neosMode'], 'auto');
+    expect(auto['neosAwg']['endpoint'], '192.0.2.1:5858');
+    await VPNService.setStandaloneMode('awg', null);
+    expect((await VPNService.standaloneOptions()).mode, 'awg');
+    await const FlutterSecureStorage().delete(key: 'neos_phone_v1');
+    expect((await VPNService.standaloneOptions()).labels, isEmpty);
+    await expectLater(
+      VPNService.setStandaloneMode('wg', initial.selected),
+      throwsFormatException,
+    );
+  });
+  testWidgets('Standalone AWG still shows all protocol choices', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'neos_wireguard_profile_v1': AwgProfile.standaloneFromQr(qr),
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: ProtocolSettings())),
+    );
+    await tester.pumpAndSettle();
+    final selector = tester.widget<SegmentedButton<String>>(
+      find.byType(SegmentedButton<String>),
+    );
+    expect(selector.selected, {'awg'});
+    expect(selector.segments.map((e) => e.value), ['auto', 'wg', 'awg']);
+    expect(selector.segments.map((e) => e.enabled), [false, false, true]);
   });
   test('Reject another VPS and malformed QR', () {
     expect(() => AwgProfile.decode(qr, '192.0.2.2'), throwsFormatException);

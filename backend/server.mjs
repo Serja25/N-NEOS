@@ -1,6 +1,6 @@
 import {installSite} from './provision/site.mjs';
 import {awgScript,parseAwg,awgProfile} from './provision/awg.mjs';
-import {installPhones} from './provision/phones.mjs';
+import {installPhones,retireServer} from './provision/phones.mjs';
 import {lookupCity} from './provision/activation-city.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -851,7 +851,12 @@ function requireUser(req, res, next) {
   next();
 }
 
-const phones = installPhones(app, db, requireAdmin, allowOperation, parsePeerOwner, lookupCity);
+const changingUsers=new Set();
+const phones = installPhones(app, db, requireAdmin, allowOperation, parsePeerOwner, lookupCity, dataDirectory, {
+  busy:changingUsers, managed:managedMobile, recount:recalculateUserDevices,
+  remove:(server,peer)=>issueMobile(server,peer.protocol==='awg'?'awg-remove':'wg-remove',
+    {pub:safePeerKey(peer.public_key),addr:peer.address,lan:peer.router_lan_subnet})
+});
 installSite({app,db,limit:allowOperation,keys:makeWireGuardClientKeys,address:peerAddress,
   managed:managedMobile,issue:(...args)=>issueMobile(...args),phones,owner:resolvePeerOwner,
   recount:recalculateUserDevices,activity:addActivity});
@@ -1454,6 +1459,17 @@ app.patch('/api/admin/servers/:id', requireAdmin, (req, res) => {
   }
 });
 
+app.post('/api/admin/servers/:id/retire', requireAdmin, (req,res)=>{
+  const id=req.params.id;
+  if(req.body?.action!=='retire')return reject(res,400,'Подтвердите удаление узла.');
+  try {
+    const data=retireServer(db,id,req.body.confirm,controlPath(id));
+    res.json({data});
+  } catch {
+    return reject(res,409,'Не удалось удалить узел. Проверьте адрес и обновите список.');
+  }
+});
+
 app.delete('/api/admin/servers/:id', requireAdmin, (req, res) => {
   const server = db.prepare('SELECT id, name FROM servers WHERE id = ?').get(req.params.id);
   if (!server) return reject(res, 404, 'Сервер не найден.');
@@ -1517,7 +1533,6 @@ async function directorySnapshot() {
   try {return await polling;} finally {polling=null;}
 }
 
-const changingUsers=new Set();
 function ownedProfiles(uid){
   return db.prepare('SELECT * FROM wireguard_peers WHERE user_id=? ORDER BY id').all(uid);
 }
@@ -1616,9 +1631,12 @@ app.get('/api/admin/users', requireAdmin, async (req, res) => {
   if (req.query.include !== 'unassigned') return res.json({data: users});
   const profiles = db.prepare(`SELECT w.id,w.user_id,w.name,w.server_id,s.name AS server_name,
       w.protocol,w.device_type,w.source,w.address,w.status,w.created_at,w.last_handshake_at,
+      p.received AS phone_received, p.peer IS NOT NULL AS phone_assigned,
+      EXISTS(SELECT 1 FROM phone_revocations q WHERE q.peer=w.id) AS revocation_queued,
       c.peer IS NOT NULL AND c.scanned_at IS NULL AS can_claim
     FROM wireguard_peers w LEFT JOIN servers s ON s.id=w.server_id
     LEFT JOIN phone_qr_claims c ON c.peer=w.id
+    LEFT JOIN phone_profiles p ON p.peer=w.id
     ORDER BY w.created_at DESC`).all();
   const owners = new Map(users.map(user => [user.id,user]));
   const unassigned = [];

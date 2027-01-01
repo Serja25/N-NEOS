@@ -1,0 +1,4 @@
+assets/routing/ru-routes.txt text eol=lf
+android/app/src/main/assets/ru-routes.txt text eol=lf
+desktop/tunnel-routes.txt -text
+desktop/update.pub -text

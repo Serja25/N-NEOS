@@ -4,12 +4,15 @@ import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:neos/core/appearance.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:neos/core/theme/portal_themes.dart';
 import 'package:neos/features/settings/data/live_activity_preference.dart';
 
 import '../../data/phone_profiles.dart';
 import 'phone_profiles_screen.dart';
 import 'protocol_settings.dart';
+import 'app_update.dart';
 
 const _blue = Color(0xff409cff);
 const _secondary = Color(0xffa4a4ab);
@@ -21,7 +24,9 @@ class AppleSettings extends StatelessWidget {
     required this.inbox,
     required this.onProfiles,
     required this.onScan,
+    this.startTiming,
   });
+  final Future<String?>? startTiming;
   final PhoneProfiles inbox;
   final VoidCallback onProfiles;
   final VoidCallback onScan;
@@ -90,6 +95,19 @@ class AppleSettings extends StatelessWidget {
               'Link the app using your email address.',
             ),
           ),
+          if (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS)
+            _Group([
+              _Row(
+                label: tr('Обновление приложения', 'App update'),
+                symbol: Icons.system_update_rounded,
+                color: 0xff30b661,
+                onTap: () => open(
+                  tr('Обновление приложения', 'App update'),
+                  () => AppUpdate(inbox: inbox),
+                ),
+              ),
+            ]),
           _Heading(tr('Подключение', 'Connection')),
           _Group([
             _Row(
@@ -104,7 +122,8 @@ class AppleSettings extends StatelessWidget {
               color: 0xff30b661,
               onTap: onScan,
             ),
-            if (defaultTargetPlatform == TargetPlatform.iOS)
+            if (defaultTargetPlatform == TargetPlatform.iOS ||
+                defaultTargetPlatform == TargetPlatform.android)
               _Row(
                 label: protocol,
                 symbol: Icons.swap_vert_rounded,
@@ -118,6 +137,16 @@ class AppleSettings extends StatelessWidget {
               'Choose a server or scan a QR code.',
             ),
           ),
+          if (startTiming != null)
+            FutureBuilder<String?>(
+              future: startTiming,
+              builder: (_, snapshot) => snapshot.data == null
+                  ? const SizedBox.shrink()
+                  : _Note(snapshot.data!),
+            ),
+          if (defaultTargetPlatform == TargetPlatform.iOS ||
+              defaultTargetPlatform == TargetPlatform.android)
+            const _DirectRU(),
           _Heading(tr('Внешний вид', 'Appearance')),
           _Group([
             _Row(
@@ -229,6 +258,87 @@ class AppleSettings extends StatelessWidget {
       );
     },
   );
+}
+
+class _DirectRU extends StatefulWidget {
+  const _DirectRU();
+  @override
+  State<_DirectRU> createState() => _DirectRUState();
+}
+
+class _DirectRUState extends State<_DirectRU> {
+  bool? enabled;
+  bool busy = false, supported = true;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        supported =
+            await const MethodChannel('neos/awg')
+                .invokeMethod<bool>('canExclude') ??
+            false;
+      } catch (_) {
+        supported = false;
+      }
+    }
+    if (mounted) {
+      setState(() => enabled = prefs.getBool('neos.directRU') ?? false);
+    }
+  }
+
+  Future<void> toggle() async {
+    if (busy || enabled == null) return;
+    busy = true;
+    try {
+      final next = !enabled!;
+      final ok = await (await SharedPreferences.getInstance()).setBool(
+        'neos.directRU',
+        next,
+      );
+      if (ok && mounted) setState(() => enabled = next);
+    } finally {
+      busy = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (enabled == null) return const SizedBox.shrink();
+    if (!supported && enabled != true) {
+      return _Note(
+        tr(
+          'Для прямого доступа к российским сетям нужен Android 13 или новее.',
+          'Direct routing for Russian networks requires Android 13 or later.',
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Group([
+          _Row(
+            label: tr('Сети РФ напрямую', 'Direct RU networks'),
+            symbol: Icons.call_split_rounded,
+            color: 0xff398bff,
+            toggle: enabled!,
+            onTap: toggle,
+          ),
+        ]),
+        _Note(
+          tr(
+            'Сайты и приложения на российских IP увидят ваш обычный IP. Остальной трафик идёт через VPN. Для применения переподключитесь через портал НЕОСЬ.',
+            'Russian IP destinations see your real IP. Other traffic uses the VPN. Reconnect in NEOS to apply.',
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _LiveActivitySwitch extends StatefulWidget {

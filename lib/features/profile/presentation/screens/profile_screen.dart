@@ -14,7 +14,8 @@ class ProfileScreen extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProviderStateMixin {
+class _ProfileScreenState extends State<ProfileScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
   bool _isLoaded = false;
 
@@ -68,13 +69,15 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
         listener: (context, state) {
           if (state.updateStatus == UpdateStatus.success) {
             _showSnackBar('Профиль обновлен', neos.successGreen);
-          } else if (state.error != null && state.updateStatus == UpdateStatus.failure) {
+          } else if (state.error != null &&
+              state.updateStatus == UpdateStatus.failure) {
             _showSnackBar(state.error!, neos.signalRed);
           }
 
           if (state.passwordStatus == PasswordStatus.success) {
             _showSnackBar('Пароль изменен', neos.successGreen);
-          } else if (state.error != null && state.passwordStatus == PasswordStatus.failure) {
+          } else if (state.error != null &&
+              state.passwordStatus == PasswordStatus.failure) {
             _showSnackBar(state.error!, neos.signalRed);
           }
 
@@ -97,18 +100,14 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   }
 
   void _showSnackBar(String message, Color color) {
-    final neos = NeosTheme();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          message,
-          style: TextStyle(fontFamily: 'SpaceGrotesk', color: neos.voidBlack),
+        content: Text(message),
+        backgroundColor: Color.alphaBlend(
+          color.withValues(alpha: .21),
+          const Color(0xef202430),
         ),
-        backgroundColor: color,
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(neos.radiusLg),
-        ),
       ),
     );
   }
@@ -116,7 +115,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   Widget _buildProfileTab(ProfileState state, NeosTheme neos) {
     if (state.status == ProfileStatus.loading) {
       return Center(
-        child: CircularProgressIndicator(color: neos.electricPurple, strokeWidth: 3),
+        child: CircularProgressIndicator(
+          color: neos.electricPurple,
+          strokeWidth: 3,
+        ),
       );
     }
 
@@ -153,7 +155,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(neos.radiusXl),
-        border: Border.all(color: neos.electricPurple.withValues(alpha: 0.3), width: 1.5),
+        border: Border.all(
+          color: neos.electricPurple.withValues(alpha: 0.3),
+          width: 1.5,
+        ),
         boxShadow: neos.glowPurple,
       ),
       child: Column(
@@ -168,7 +173,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                     : null,
                 child: profile.avatarUrl == null
                     ? Text(
-                        profile.name.isNotEmpty ? profile.name[0].toUpperCase() : '?',
+                        profile.name.isNotEmpty
+                            ? profile.name[0].toUpperCase()
+                            : '?',
                         style: TextStyle(
                           fontFamily: 'Orbitron',
                           fontSize: 32,
@@ -238,7 +245,11 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     );
   }
 
-  Widget _buildProfileForm(UserProfile profile, ProfileState state, NeosTheme neos) {
+  Widget _buildProfileForm(
+    UserProfile profile,
+    ProfileState state,
+    NeosTheme neos,
+  ) {
     final nameController = TextEditingController(text: profile.name);
     final phoneController = TextEditingController(text: profile.phone ?? '');
 
@@ -286,13 +297,19 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           ),
           const SizedBox(height: 20),
           NeosPrimaryButton(
-            text: state.updateStatus == UpdateStatus.loading ? 'СОХРАНЕНИЕ...' : 'СОХРАНИТЬ ИЗМЕНЕНИЯ',
+            text: state.updateStatus == UpdateStatus.loading
+                ? 'СОХРАНЕНИЕ...'
+                : 'СОХРАНИТЬ ИЗМЕНЕНИЯ',
             isLoading: state.updateStatus == UpdateStatus.loading,
             onPressed: () {
-              context.read<ProfileBloc>().add(ProfileUpdate(
-                    name: nameController.text.trim(),
-                    phone: phoneController.text.trim().isEmpty ? null : phoneController.text.trim(),
-                  ));
+              context.read<ProfileBloc>().add(
+                ProfileUpdate(
+                  name: nameController.text.trim(),
+                  phone: phoneController.text.trim().isEmpty
+                      ? null
+                      : phoneController.text.trim(),
+                ),
+              );
             },
             height: 52,
             borderRadius: 16,
@@ -364,7 +381,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           width: 44,
           height: 44,
           decoration: BoxDecoration(
-            color: verified ? neos.successGreen.withValues(alpha: 0.15) : neos.warningAmber.withValues(alpha: 0.15),
+            color: verified
+                ? neos.successGreen.withValues(alpha: 0.15)
+                : neos.warningAmber.withValues(alpha: 0.15),
             borderRadius: BorderRadius.circular(neos.radiusLg),
           ),
           child: Icon(
@@ -541,7 +560,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
-          backgroundColor: neos.graphite900,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(neos.radius2Xl),
             side: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
@@ -566,10 +584,13 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 prefixIcon: const Icon(Icons.lock_outline_rounded),
                 suffixIcon: IconButton(
                   icon: Icon(
-                    obscureCurrent ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                    obscureCurrent
+                        ? Icons.visibility_off_rounded
+                        : Icons.visibility_rounded,
                     color: neos.coldSilverMuted,
                   ),
-                  onPressed: () => setState(() => obscureCurrent = !obscureCurrent),
+                  onPressed: () =>
+                      setState(() => obscureCurrent = !obscureCurrent),
                 ),
               ),
               const SizedBox(height: 16),
@@ -581,7 +602,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 prefixIcon: const Icon(Icons.lock_outline_rounded),
                 suffixIcon: IconButton(
                   icon: Icon(
-                    obscureNew ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                    obscureNew
+                        ? Icons.visibility_off_rounded
+                        : Icons.visibility_rounded,
                     color: neos.coldSilverMuted,
                   ),
                   onPressed: () => setState(() => obscureNew = !obscureNew),
@@ -596,10 +619,13 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 prefixIcon: const Icon(Icons.lock_outline_rounded),
                 suffixIcon: IconButton(
                   icon: Icon(
-                    obscureConfirm ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                    obscureConfirm
+                        ? Icons.visibility_off_rounded
+                        : Icons.visibility_rounded,
                     color: neos.coldSilverMuted,
                   ),
-                  onPressed: () => setState(() => obscureConfirm = !obscureConfirm),
+                  onPressed: () =>
+                      setState(() => obscureConfirm = !obscureConfirm),
                 ),
               ),
             ],
@@ -613,12 +639,15 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
               text: 'ИЗМЕНИТЬ',
               isFullWidth: false,
               onPressed: () {
-                if (newController.text == confirmController.text && newController.text.length >= 8) {
+                if (newController.text == confirmController.text &&
+                    newController.text.length >= 8) {
                   Navigator.pop(context);
-                  context.read<ProfileBloc>().add(ProfileChangePassword(
-                        currentPassword: currentController.text,
-                        newPassword: newController.text,
-                      ));
+                  context.read<ProfileBloc>().add(
+                    ProfileChangePassword(
+                      currentPassword: currentController.text,
+                      newPassword: newController.text,
+                    ),
+                  );
                 }
               },
               borderRadius: 16,
@@ -632,7 +661,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   Widget _buildDevicesTab(ProfileState state, NeosTheme neos) {
     if (state.devicesStatus == DevicesStatus.loading) {
       return Center(
-        child: CircularProgressIndicator(color: neos.electricPurple, strokeWidth: 3),
+        child: CircularProgressIndicator(
+          color: neos.electricPurple,
+          strokeWidth: 3,
+        ),
       );
     }
 
@@ -692,7 +724,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
         ),
         borderRadius: BorderRadius.circular(neos.radiusXl),
         border: Border.all(
-          color: device.isActive ? neos.successGreen.withValues(alpha: 0.3) : Colors.white.withValues(alpha: 0.06),
+          color: device.isActive
+              ? neos.successGreen.withValues(alpha: 0.3)
+              : Colors.white.withValues(alpha: 0.06),
           width: device.isActive ? 1.5 : 1,
         ),
       ),
@@ -731,7 +765,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                     ),
                     if (device.isCurrentDevice)
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           gradient: neos.gradientPurple,
                           borderRadius: BorderRadius.circular(neos.radiusFull),
@@ -796,7 +833,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: neos.graphite900,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(neos.radius2Xl),
           side: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
@@ -828,7 +864,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
             isFullWidth: false,
             onPressed: () {
               Navigator.pop(context);
-              context.read<ProfileBloc>().add(ProfileRevokeDevice(deviceId: device.id));
+              context.read<ProfileBloc>().add(
+                ProfileRevokeDevice(deviceId: device.id),
+              );
             },
           ),
         ],
@@ -886,7 +924,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           NeosPrimaryButton(
             text: 'ПОВТОРИТЬ',
             isFullWidth: false,
-            onPressed: () => context.read<ProfileBloc>().add(const ProfileLoad()),
+            onPressed: () =>
+                context.read<ProfileBloc>().add(const ProfileLoad()),
             borderRadius: 16,
           ),
         ],

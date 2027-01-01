@@ -1,8 +1,15 @@
 workflows:
   neos-ipa:
-    name: NEOS iOS IPA (unsigned)
+    name: NEOS 31 Android APK and iOS IPA
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: 'build/neos-mobile-31'
+          include: true
+          source: true
     instance_type: mac_mini_m2
-    max_build_duration: 45
+    max_build_duration: 60
     environment:
       flutter: stable
       xcode: latest
@@ -10,7 +17,7 @@ workflows:
       - name: Prepare Flutter and Go
         script: |
           set -euo pipefail
-          flutter precache --ios
+          flutter precache --ios --android
           flutter pub get
           if ! command -v go >/dev/null; then
             brew install go
@@ -21,8 +28,6 @@ workflows:
           set -euo pipefail
           cat ios/PortSelection.swift ios/PortSelectionTests.swift > "$TMPDIR/NeosTests.swift"
           swift "$TMPDIR/NeosTests.swift"
-          cat ios/NeosActivity/NeosActivityAttributes.swift ios/NeosActivityTests.swift > "$TMPDIR/NeosActivityTests.swift"
-          swift "$TMPDIR/NeosActivityTests.swift"
           export GOTOOLCHAIN=go1.26.0
           python3 ios/prepare_tunnel.py
       - name: Generate Dart models and install pods
@@ -41,8 +46,20 @@ workflows:
             cd build/ios/iphoneos
             mkdir -p Payload
             cp -R Runner.app Payload/
-            zip -q -r -9 FlutterIpaExport.ipa Payload
+            zip -q -r -9 NEOS-iPhone-Build-31-unsigned.ipa Payload
           )
-          python3 ios/verify_tunnel.py build/ios/iphoneos/FlutterIpaExport.ipa
+          python3 ios/verify_tunnel.py build/ios/iphoneos/NEOS-iPhone-Build-31-unsigned.ipa
+      - name: Build and verify Android APK
+        script: |
+          set -euo pipefail
+          flutter pub get
+          flutter build apk --release
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          python3 android/verify_plugins.py "$apk"
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            unzip -tq "$apk" "lib/$abi/libneos.so"
+          done
+          mv "$apk" build/app/outputs/flutter-apk/NEOS-Android-31-for-signing.apk
     artifacts:
-      - build/ios/iphoneos/FlutterIpaExport.ipa
+      - build/ios/iphoneos/NEOS-iPhone-Build-31-unsigned.ipa
+      - build/app/outputs/flutter-apk/NEOS-Android-31-for-signing.apk

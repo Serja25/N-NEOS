@@ -101,6 +101,7 @@ async function apiRequest(path, { method = 'GET', body } = {}) {
 }
 
 function updateEnvironment() {
+  document.querySelector('#android-row').hidden = !liveMode;
   const pill = document.querySelector('#environment-pill');
   pill.textContent = liveMode ? 'ЗАЩИЩЁННЫЙ API' : 'ПРЕДПРОСМОТР';
   pill.classList.toggle('live', liveMode);
@@ -199,6 +200,9 @@ async function loadLiveData() {
 }
 
 function returnToPreview() {
+  document.querySelector('#android-dialog')?.close();
+  document.querySelector('#ios-dialog')?.close();
+  document.querySelector('#windows-dialog')?.close();
   inlineChecks.clear();
   if (sendDialog.open) sendDialog.close();
   apiToken = null;
@@ -254,7 +258,7 @@ function userDetails(user) {
   const origin = {qr:'QR', email:'по почте', code:'по коду'};
   const devices = phones.map(phone => `<span>${escapeHtml(phoneLabel(phone))} · ${origin[phone.origin] || 'НЕОСЬ'}</span>`).join('');
   const send = liveMode && phones.length && user.state !== 'disabled'
-    ? `<button class="text-action send-phone" data-send-user="${escapeHtml(user.id)}" type="button">Отправить на iPhone</button>` : '';
+    ? `<button class="text-action send-phone" data-send-user="${escapeHtml(user.id)}" type="button">Отправить профиль на телефон или ПК</button>` : '';
   const history = scans.map(scan => {
     const place = [scan.country, scan.city].filter(Boolean).join(', ') || 'Место не определено';
     return `<div class="qr-event"><strong>${escapeHtml(place)}</strong><span>${escapeHtml(localScanTime.format(scan.scanned_at))}</span><span>${escapeHtml(scan.client)} · ${escapeHtml(scan.device)}</span><span>Сервер · ${escapeHtml(scan.server_name)}</span><span>Профиль · ${escapeHtml(scan.profile)}</span></div>`;
@@ -267,11 +271,21 @@ function presenceLabel(peer) {
   const label=online?'● В сети':peer.connection_state==='unknown'?'Нет данных':peer.connection_state==='never'?'Ещё не подключался':'Не в сети';
   return peer.status==='active' ? `<span class="vpn-user-state ${online?'recent':'quiet'}">${label}</span>` : '';
 }
+function deliveryLabel(peer) {
+  if (peer.revocation_queued && peer.status==='active') return '<span class="delivery-status">Ожидает отзыва · профиль снят с выдачи, узел ещё не подтвердил отключение</span>';
+  if (peer.source === 'iphone' && peer.status === 'revoked') return '<span class="delivery-status">Доступ отозван · профиль недоступен на устройстве</span>';
+  if (peer.source !== 'iphone' || peer.status !== 'active' || !peer.phone_assigned) return '';
+  const time = peer.phone_received;
+  const message = Number.isFinite(time) && time > 0
+    ? 'Получено на устройстве · ' + localScanTime.format(time)
+    : 'Ожидает получения · обновите список в НЕОСЬ';
+  return '<span class="delivery-status">' + escapeHtml(message) + '</span>';
+}
 function profileInfo(peer) {
-  const kind = peer.device_type === 'router' ? 'Роутер' : peer.source === 'qr' ? 'QR' : peer.source === 'iphone' ? 'iPhone' : 'Профиль';
+  const kind = peer.device_type === 'router' ? 'Роутер' : peer.source === 'qr' ? 'QR' : peer.source === 'iphone' ? 'НЕОСЬ' : 'Профиль';
   const protocol = peer.protocol === 'awg' ? 'AmneziaWG' : 'WireGuard';
   const status = peer.status === 'revoked' ? 'Отозван' : peer.status === 'pending' ? 'Создаётся' : 'Активен';
-  return `<div class="phone-list"><strong>${escapeHtml(peer.name)} · ${status}</strong><span>${kind} · ${protocol} · ${escapeHtml(peer.server_name || '—')}</span><span>${escapeHtml(peer.address || '—')}</span>${presenceLabel(peer)}</div>`;
+  return `<div class="phone-list"><strong>${escapeHtml(peer.name)} · ${status}</strong><span>${kind} · ${protocol} · ${escapeHtml(peer.server_name || '—')}</span><span>${escapeHtml(peer.address || '—')}</span>${deliveryLabel(peer)}${presenceLabel(peer)}</div>`;
 }
 
 function standalone(peer,ownerId=null){
@@ -504,9 +518,18 @@ document.querySelector('#users-table').addEventListener('click', event => {
   sendForm.reset();
   sendError.textContent = '';
   document.querySelector('#send-user-address').textContent = user.name + ' · ' + user.email;
-  setChoices(sendForm.elements.phoneId, user.phones, 'Выберите iPhone', phoneLabel);
+  setChoices(sendForm.elements.phoneId, user.phones, 'Выберите устройство', phoneLabel);
   setChoices(sendForm.elements.serverId, servers, 'Выберите сервер', item => item.name);
-  sendForm.elements.profile.value = ('НЕОСЬ · ' + user.name).slice(0,60);
+  let suggestedName = '';
+  const suggestName = () => {
+    const field = sendForm.elements.profile;
+    if (field.value && field.value !== suggestedName) return;
+    const prefix = sendForm.elements.deliveryType.value === 'awg-iphone' ? 'AWG' : 'WG';
+    suggestedName = ('НЕОСЬ · ' + prefix + ' · ' + user.name).slice(0,60);
+    field.value = suggestedName;
+  };
+  sendForm.elements.deliveryType.onchange = suggestName;
+  suggestName();
   sendForm.elements.serverId.onchange = () => issuePassword(sendForm, servers.find(s=>s.id===sendForm.elements.serverId.value));
   sendForm.elements.serverId.onchange();
   sendDialog.showModal();
@@ -536,7 +559,7 @@ sendForm.addEventListener('submit',async event => {
   try {
     await apiRequest(path,{method:'POST',body});
     sendDialog.close();
-    showToast('Профиль отправлен. Откройте НЕОСЬ на iPhone.');
+    showToast('Ожидает получения. На ПК нажмите «Обновить», на телефоне обновите профили VPN.');
     loadLiveData().catch(() => {});
   } catch (error) {
     sendError.textContent = error.message || 'Не удалось отправить профиль.';
@@ -850,9 +873,15 @@ document.querySelector('#servers-table').addEventListener('click', async (event)
   if (!button) return;
   if (liveMode) {
     try {
-      await apiRequest(`/admin/servers/${encodeURIComponent(button.dataset.id)}`, { method: 'DELETE' });
+      const node=state.servers.find(s=>s.id===button.dataset.id);
+      if(!node)return;
+      const target=node.ssh_host||node.endpoint;
+      const value=prompt(`Полностью удалить ${node.name} из панели? Все профили этого узла будут удалены для всех устройств. Настройки на самом VPS останутся. Для подтверждения введите ${target}`);
+      if(value===null)return;
+      if(value.trim()!==target)return showToast('Адрес не совпадает. Сервер сохранён.');
+      const result=await apiRequest('/admin/servers/'+encodeURIComponent(node.id)+'/retire',{method:'POST',body:{action:'retire',confirm:value.trim()}});
       await loadLiveData();
-      showToast('Запись удалена из API. WireGuard не затронут.');
+      showToast(result.keyCleanupRequired?'Узел удалён. Проверьте удаление ключа управления.':`Узел удалён из панели. Удалено профилей: ${result.profiles}.`);
     } catch (error) {
       showToast(error.message || 'Не удалось удалить сервер.');
     }
@@ -881,7 +910,7 @@ async function refreshPhones() {
   try {
     const phones = await apiRequest('/admin/phones');
     const previous = phoneSelect.value;
-    phoneSelect.replaceChildren(new Option(phones.length ? 'Выберите iPhone' : 'Сначала привяжите iPhone', ''));
+    phoneSelect.replaceChildren(new Option(phones.length ? 'Выберите устройство' : 'Сначала привяжите устройство', ''));
     for (const phone of phones) {
       const option = new Option(`${phoneLabel(phone)} · ${phone.email}`,phone.id);
       phoneSelect.add(option);
@@ -890,7 +919,7 @@ async function refreshPhones() {
       phoneSelect.value = pendingPhone;
       clearPairCode();
       document.querySelector('#phone-pair').open = false;
-      phoneMessage.textContent = 'iPhone привязан. Укажите название профиля и нажмите «Отправить».';
+      phoneMessage.textContent = 'Устройство привязано. Укажите название профиля и нажмите «Отправить».';
     } else if (phones.some(p => p.id === previous)) phoneSelect.value = previous;
   } catch (e) { phoneMessage.textContent = e.message; }
 }
@@ -922,7 +951,7 @@ document.querySelector('#phone-remove').onclick = async () => {
   if (!phoneSelect.value || !confirm('Отвязать '+phoneSelect.selectedOptions[0].text+'?')) return;
   try {
     await apiRequest('/admin/phones/'+encodeURIComponent(phoneSelect.value),{method:'DELETE'});
-    phoneMessage.textContent='iPhone отвязан.';
+    phoneMessage.textContent='Устройство отвязано.';
     await refreshPhones();
   } catch (e) {phoneMessage.textContent=e.message;}
 };
@@ -944,8 +973,8 @@ function updateDeviceTypeCopy() {
   subnetField.querySelector('input').disabled = !isRouter;
   if (air) {
     document.querySelector('#device-type-note').textContent = form.elements.deviceType.value === 'awg-iphone'
-      ? 'Отдельный профиль AmneziaWG 3.1. Обновите НЕОСЬ на iPhone и откройте «Профили». Сканировать QR не нужно.'
-      : 'Профиль WireGuard появится при открытии НЕОСЬ. Закрытый ключ остаётся на телефоне.';
+      ? 'Отдельный профиль AmneziaWG 3.1. На ПК нажмите «Обновить», на телефоне обновите профили VPN. Сканировать QR не нужно.'
+      : 'Профиль WireGuard появится при открытии НЕОСЬ. Закрытый ключ остаётся на устройстве.';
     refreshPhones();
     return;
   }
@@ -977,10 +1006,11 @@ async function refreshDeviceList() {
     const ownerAction = peer.status === 'active' && !peer.user_email
       ? `<button class="text-action assign-peer-owner" type="button" data-id="${escapeHtml(peer.id)}">Назначить владельца</button>`
       : '';
-    const revokeAction = peer.status === 'active' || (peer.protocol === 'awg' && peer.status === 'pending')
+    const queued = peer.status === 'active' && peer.delivery?.queued;
+    const revokeAction = queued ? '<span class="device-revoked">ОЖИДАЕТ ОТЗЫВА</span>' : peer.status === 'active' || (peer.protocol === 'awg' && peer.status === 'pending')
       ? `<button class="text-action revoke-device" type="button" data-id="${escapeHtml(peer.id)}">Отозвать</button>`
       : '<span class="device-revoked">ОТОЗВАНО</span>';
-    const profileKind = peer.source === 'iphone' ? (peer.protocol === 'awg' ? 'НЕОСЬ · AWG · ' : 'НЕОСЬ · WG · ') + escapeHtml(peer.delivery?.label || 'iPhone') + (peer.status === 'active' ? (peer.delivery?.received ? ' · получен' : ' · ожидает получения') : '') : peer.protocol === 'awg' ? (peer.device_type === 'router' ? 'Keenetic · AmneziaWG' : 'QR · AmneziaWG') : peer.device_type === 'router' ? 'Keenetic · WireGuard' : peer.source === 'qr' ? 'QR-профиль' : 'профиль';
+    const profileKind = peer.source === 'iphone' ? (peer.protocol === 'awg' ? 'НЕОСЬ · AWG · ' : 'НЕОСЬ · WG · ') + escapeHtml(peer.delivery?.label || 'НЕОСЬ') + (peer.status === 'active' ? (queued ? ' · снят с выдачи' : peer.delivery?.received ? ' · получен' : ' · ожидает получения') : '') : peer.protocol === 'awg' ? (peer.device_type === 'router' ? 'Keenetic · AmneziaWG' : 'QR · AmneziaWG') : peer.device_type === 'router' ? 'Keenetic · WireGuard' : peer.source === 'qr' ? 'QR-профиль' : 'профиль';
     return `<div class="device-row"><div><strong>${escapeHtml(peer.name)}</strong><small>${escapeHtml(peer.address)} · ${profileKind} · ${peer.status === 'active' ? 'активен' : peer.status === 'pending' ? 'создание не завершено' : 'отозван'}</small><small class="peer-owner">${escapeHtml(ownerLine)}</small><small class="peer-connection ${peer.connection_state === 'recent' ? 'is-connected' : ''}">${escapeHtml(stateLabel[peer.connection_state] || stateLabel.unknown)}${escapeHtml(handshakeTime)}</small></div><div class="device-row-actions">${ownerAction}${revokeAction}</div></div>`;
   }).join('') : '<div class="device-empty">Профилей пока нет. Создайте первое устройство выше.</div>';
 }
@@ -1008,7 +1038,7 @@ document.querySelector('#device-form').addEventListener('submit', async (event) 
   try {
     const result = await apiRequest(`/admin/servers/${encodeURIComponent(activeDeviceServer.id)}/peers`, { method: 'POST', body });
     if (result.peer.source === 'iphone') {
-      phoneMessage.textContent = 'Профиль отправлен. Откройте НЕОСЬ на iPhone.';
+      phoneMessage.textContent = 'Ожидает получения. Откройте «Профили» в НЕОСЬ и обновите список. Затем нажмите «Обновить» в панели.';
       form.elements.name.value = '';
       refreshDeviceList().catch(() => {});
       loadLiveData().catch(() => {});
@@ -1078,9 +1108,12 @@ document.querySelector('#device-list').addEventListener('click', (event) => {
   }
   const button = event.target.closest('.revoke-device');
   if (!button || !activeDeviceServer) return;
-  revokingPeer = { id: button.dataset.id, serverId: activeDeviceServer.id };
+  const peer = listedPeers.find(p=>p.id===button.dataset.id);
+  revokingPeer = { id: button.dataset.id, serverId: activeDeviceServer.id,
+    defer: activeDeviceServer.automaticIssue===true && peer?.source==='iphone' && !!peer.delivery && peer.status==='active' };
   const row = button.closest('.device-row');
   document.querySelector('#revoke-device-name').textContent = `Устройство «${row?.querySelector('strong')?.textContent || 'без названия'}» будет отключено.`;
+  if (revokingPeer.defer) document.querySelector('#revoke-device-name').textContent += ' Профиль исчезнет из выдачи сразу. Если узел недоступен, панель автоматически повторит отзыв после его включения.';
   document.querySelector('#revoke-device-form').reset();
   issuePassword(document.querySelector('#revoke-device-form'),activeDeviceServer);
   document.querySelector('#revoke-device-dialog').showModal();
@@ -1116,11 +1149,13 @@ document.querySelector('#revoke-device-form').addEventListener('submit', async (
   const body = form.elements.password.disabled ? {} : { password: form.elements.password.value };
   button.disabled = true;
   try {
-    await apiRequest(`/admin/servers/${encodeURIComponent(revokingPeer.serverId)}/peers/${encodeURIComponent(revokingPeer.id)}`, { method: 'DELETE', body });
+    const result = revokingPeer.defer
+      ? await apiRequest('/admin/phones/revocations/'+encodeURIComponent(revokingPeer.id),{method:'POST',body:{serverId:revokingPeer.serverId}})
+      : await apiRequest(`/admin/servers/${encodeURIComponent(revokingPeer.serverId)}/peers/${encodeURIComponent(revokingPeer.id)}`, { method: 'DELETE', body });
     document.querySelector('#revoke-device-dialog').close();
     await refreshDeviceList();
     await loadLiveData();
-    showToast('Доступ устройства отозван.');
+    showToast(result?.queued ? 'Профиль снят с выдачи. Ожидается подтверждение от сервера.' : 'Доступ устройства отозван.');
   } catch (error) {
     showToast(error.message || 'Не удалось отозвать устройство.');
   } finally {
@@ -1162,7 +1197,7 @@ document.querySelector('#device-manager-dialog').addEventListener('close', () =>
   clearPairCode();
   phoneForm.reset();
   document.querySelector('#phone-pair').open = false;
-  phoneSelect.replaceChildren(new Option('Выберите iPhone',''));
+  phoneSelect.replaceChildren(new Option('Выберите устройство',''));
   generatedProfile = null;
   document.querySelector('#profile-qr').removeAttribute('src');
   document.querySelector('#profile-qr').hidden = false;
@@ -1375,8 +1410,8 @@ document.querySelector('#users-table').addEventListener('click',event=>{
   back.textContent='Отмена';
   back.onclick=()=>personDialog.close();
   note.textContent='Активных профилей — '+profiles.length+'. '+(deleting?
-    'Доступ будет отозван. Учётная запись, все профили, подписки, сеансы и привязки телефонов будут удалены без возможности отмены.':
-    'Все действующие VPN-профили перестанут работать. Учётная запись и привязки телефонов сохранятся.');
+    'Доступ будет отозван. Учётная запись, все профили, подписки, сеансы и привязки устройств будут удалены без возможности отмены.':
+    'Все действующие VPN-профили перестанут работать. Учётная запись и привязки устройств сохранятся.');
   if(user.peerId)note.textContent=deleting?'Этот профиль и его QR-код будут удалены. Активный доступ будет отозван. Отменить удаление нельзя.':'Профиль перестанет работать, запись сохранится.';
   if(user.ownerId)note.textContent+=' Владелец и остальные профили сохранятся.';
   personDialog.showModal();
@@ -1397,3 +1432,49 @@ document.querySelector('#users-table').addEventListener('click',event=>{
     }
   };
 });
+
+for (const platform of ['android','ios','windows']) {
+if(!document.querySelector('#'+platform+'-open'))continue;
+const otaDialog=document.querySelector('#'+platform+'-dialog');
+const ota=id=>document.querySelector('#'+platform+'-'+id);
+let otaInfo=null, otaEnabled=false;
+function clearAndroidLink(){
+  ota('link').hidden=true;
+  ota('file').removeAttribute('href');
+  ota('image').removeAttribute('src');
+  ota('copy').textContent='Скопировать ссылку';
+}
+async function loadAndroid(action){
+  const session=apiToken;
+  if(!session||!liveMode)return;
+  clearAndroidLink();
+  ota('enable').disabled=ota('qr').disabled=true;
+  ota('status').textContent='Проверяем сборку…';
+  try {
+    const response=await apiRequest('/admin/'+platform,action?{method:'POST',body:{action,sha256:otaInfo.sha256}}:{});
+    if(!otaDialog.open||session!==apiToken)return;
+    if(!action)otaInfo=response.info;
+    if(!otaInfo)throw Error('На сервере нет подготовленной сборки.');
+    if(action==='qr'){
+      ota('file').href=response.url;
+      ota('image').src=response.qr;
+      ota('link').hidden=false;
+    }else otaEnabled=response.enabled;
+    ota('status').textContent='НЕОСЬ '+otaInfo.version+' · Сборка '+otaInfo.build+' · '+Math.ceil(otaInfo.size/1048576)+' МБ · '+(otaEnabled?'Выдача включена':'Выдача выключена');
+    if(platform==='windows'&&otaInfo.ru)ota('status').textContent+=' · '+otaInfo.ru;
+    ota('enable').textContent=otaEnabled?'Остановить выдачу':'Включить выдачу';
+    ota('enable').disabled=false;
+    ota('qr').disabled=!otaEnabled;
+  }catch(error){ota('status').textContent=error.message;}
+}
+ota('open').onclick=()=>{otaInfo=null;otaDialog.showModal();loadAndroid();};
+ota('close').onclick=()=>otaDialog.close();
+otaDialog.onclose=clearAndroidLink;
+ota('enable').onclick=()=>loadAndroid(otaEnabled?'disable':'enable');
+ota('qr').onclick=()=>loadAndroid('qr');
+ota('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(ota('file').href);ota('copy').textContent='Скопировано';}
+  catch{ota('status').textContent='Скопируйте адрес ссылки «Скачать файл».';}
+};
+
+}
