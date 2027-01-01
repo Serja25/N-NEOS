@@ -31,3 +31,11 @@ python3 ios/verify_tunnel.py build/ios/iphoneos/Runner.app
 Для запуска VPN на iPhone необходимы iOS 16 или новее и подпись Apple Developer с разрешением Network Extension для приложения и Packet Tunnel. Текущая CI-команда `flutter build ios --release --no-codesign` проверяет компиляцию и формирует неподписанную сборку; установить её на iPhone для проверки VPN без подписи нельзя. Не отправляйте сертификаты и пароли в чат или GitHub-код.
 
 На Windows установленную iOS-сборку нельзя собрать локально: проект нужно собирать в macOS/Xcode или через GitHub Actions.
+
+## Лицензия / License
+
+Собственный исходный код НЕОСЬ в этом репозитории распространяется по [Mozilla Public License 2.0](LICENSE) (SPDX `MPL-2.0`), если для конкретного файла не указано иное. Лицензия на код не предоставляет прав на товарные знаки, логотипы и фирменную графику НЕОСЬ.
+
+Original NEOS source code in this repository is licensed under the [Mozilla Public License 2.0](LICENSE) unless a file states otherwise. This grant excludes NEOS trademarks, logos and brand artwork. Third-party components, fonts and other assets retain their respective licenses. See [WireGuard notices](ios/awg/LICENSE), [COPYING](ios/awg/COPYING) and the [Manrope font license](public-site/LICENSE).
+
+This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
